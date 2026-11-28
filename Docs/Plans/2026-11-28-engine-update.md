@@ -97,10 +97,12 @@ resource schema are unchanged.
 - [x] `TLA.fomain`: `RawCopyFileExtensions`, `MaxPropertyDataSize`,
   `ManagedScript.DisableAnalyzers`.
 - [x] Review trigger handlers against the new semantics (static review only).
-- [ ] Build all roles warning-free: **blocked**, Mapper and UnitTests fail in
-  Engine code (below).
+- [x] Build all roles warning-free. Engine advanced further to `3e2b72c5d2`
+  (2026.1.142-dev) during the MCP playtest; Mapper and UnitTests still failed in
+  Engine code and build only with an uncommitted local patch (below).
 - [x] Force bake warning-free; script harness `COMPLETE`.
-- [ ] `TLA_UnitTests` full pass on an idle host: **blocked** by the same defect.
+- [x] `TLA_UnitTests` full pass on an idle host: 903 cases, 899 passed,
+  4 skipped, exit 0 (with the local Engine patch).
 - [x] Static gates, `pytest Tools`, formatters change nothing.
 - [x] Update affected docs; record results and qualification limits.
 
@@ -143,3 +145,15 @@ or Mapper was built or started, so font drawing (regular, colored numbers,
 Cyrillic) and the trigger behavior need a visible player check. The previous
 plan's open `TLA_UnitTests` result on a loaded host is still open. CI has not
 run for either local change set.
+
+## Update 2026-11-28: Engine 3e2b72c5d2 (2026.1.142-dev)
+
+Two more Engine commits (`9f687af1b0` [141], `3e2b72c5d2` [142]) arrived during
+the MCP playtest ([plan](2026-11-28-mcp-playtest.md)). Both are test, baseline
+and documentation changes plus a font-handling fix; no project migration. The
+`AnimationViewer.cpp` change in [141] only shortened a comment, so
+`TLA_Mapper` and `TLA_UnitTests` still failed to compile with
+`FO_ENABLE_3D=OFF`. A local, uncommitted Engine patch (guard the 3D-only
+overlay code with `#if FO_ENABLE_3D`) fixes it; the root gitlink bump to
+`3e2b72c5d2` is therefore **not committed**: pin and patch go together once the
+guard lands upstream. Evidence: ignored `Workspace/mcp-playtest-20261128/`.

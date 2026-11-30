@@ -642,6 +642,13 @@ int ResolveElevatorUiPromptAnswerIndex(int requestedIndex, string answerId, int 
     return -1;
 }
 
+// Корневые экраны принадлежат состоянию клиента (подключение, игра, глобальная карта, ожидание): их открывает и
+// закрывает сам клиент, а не QA-команды show/hide/close. Регистрация лежит поверх входа и закрывается кнопкой «Назад».
+bool IsStateOwnedScreen(GuiScreen screenNum)
+{
+    return screenNum == GuiScreen::Login || screenNum == GuiScreen::Game || screenNum == GuiScreen::GlobalMap || screenNum == GuiScreen::Wait;
+}
+
 bool ExecuteUiPromptAnswer(int requestedIndex, string answerId, ident expectedSession, string& message)
 {
     Gui::Screen? activeScreen = Gui::GetActiveScreen();
@@ -794,6 +801,12 @@ bool ExecuteCommand(string type, ident targetId, ident itemId, ident auxId, int 
         return true;
     }
     if (type == "close_screen") {
+        // Без модального окна верхним оказывается корневой экран состояния: его скрытие оставляет чёрный экран без HUD и карты.
+        Gui::Screen? activeScreen = Gui::GetActiveScreen();
+        if (activeScreen != null && IsStateOwnedScreen(activeScreen.Num)) {
+            message = "state_owned_screen";
+            return false;
+        }
         Gui::HideScreen();
         message = "closed";
         return true;
@@ -818,6 +831,10 @@ bool ExecuteCommand(string type, ident targetId, ident itemId, ident auxId, int 
         GuiScreen screenNum = GuiScreen::None;
         if (!Game.TryParseEnum(stringArg, screenNum)) {
             message = "unknown_screen:" + stringArg;
+            return false;
+        }
+        if (IsStateOwnedScreen(screenNum)) {
+            message = "state_owned_screen";
             return false;
         }
         Gui::HideScreen(screenNum);
@@ -1702,11 +1719,11 @@ string UiPromptJson(Gui::Screen? activeScreen)
             return Object({BoolMember("active", false)});
         }
 
-        string promptText = MsgStr::GetGameText(Dialogbox::GetDialogTextStr(dialogBox.DialogType));
+        string promptText = Dialogbox::GetDialogText(dialogBox.DialogType);
         promptText = Game.FormatTags(promptText, dialogBox.Lexems);
         string[] buttons = {};
         for (int i = 0; i < dialogBox.Answers; i++) {
-            string answerText = MsgStr::GetGameText(Dialogbox::GetDialogTextStr(dialogBox.DialogType) + i + 1);
+            string answerText = Dialogbox::GetDialogAnswerText(dialogBox.DialogType, i);
             buttons.insertLast(UiPromptButtonJson(i,
                                                   "answer_" + i,
                                                   answerText,

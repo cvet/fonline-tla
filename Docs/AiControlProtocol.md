@@ -133,7 +133,7 @@ Queued through `act`, consumed by the client loop, routed through normal player 
 | `barter_offer` | none | Submit the assembled active barter offer through the normal client/server path |
 | `barter_return_dialog` | none | Return from active NPC barter to its dialog through the current validated transfer session |
 | `clear_actions` | none | Clear queued client actions |
-| `close_screen` / `show_screen` / `hide_screen` | `stringArg` (`GuiScreen` name) | GUI screen control |
+| `close_screen` / `show_screen` / `hide_screen` | `stringArg` (`GuiScreen` name, bare value name such as `Options`) | GUI screen control. State-owned roots (`Login`, `Game`, `GlobalMap`, `Wait`) are not hidden or closed by these commands (`state_owned_screen`): with no modal on top, `close_screen` would otherwise hide `Game` and leave a black frame. |
 | `show_context_screen` | `stringArg` (`Aim`, `Use`, `Timer`, `Split`, or `SkillBox`), real item/target ids as required | Open a contextual screen with its normal `OnShow` parameter contract after validating the observed target, item ownership, stack, and timer/use capabilities. |
 | `ui_answer` | `intArg` (index) or `stringArg` (`answer_N`/`level_N`); `auxId` is the expected DialogBox session | Answer a semantic DialogBox/elevator prompt. DialogBox requires the session from the same observation and rejects a missing/stale session; elevator answers reject a DialogBox session. |
 | `save_screenshot` | `stringArg` (path) | `Game.SaveScreenshot` (framebuffer readback) |

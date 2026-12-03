@@ -84,7 +84,7 @@ or copy a historical namespace count into policy. Settings source is the config.
 
 Engine settings are immutable at runtime. Session state belongs to its subsystem:
 `Game.Get/SetMusicVolume`, `Game.Get/SetSoundVolume`, `Game.IsFullscreen`,
-`Game.Is/SetAlwaysOnTop`, `ScreenSize`, `CurrentLanguage`, `Map.SetManualScroll`,
+`Game.Is/SetAlwaysOnTop`, `ScreenSize`, `CurrentLanguage`, `Map.ManualScroll`,
 `Map.Get/SetVisibleLayers`. Project `///@ Setting` values retain their declared
 writability. Session toggles live in their owner (`InputHandler`); choices that
 survive restart go through `UserOptions::Save`. Its local config keys must be

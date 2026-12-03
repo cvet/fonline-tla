@@ -45,7 +45,7 @@ require the explicit configure step shown above.
 | `Prepare :: TLA_*` | Bake, then build the selected application. |
 | `Launch :: TLA_Server [windows]` / `[linux]` | Prepare and run the GUI server with `LocalTest`. |
 | `Launch :: TLA_UnitTests [windows]` / `[linux]` | Prepare, then execute native tests. Building the executable alone does not run them. |
-| `Launch :: TLA_Tests [windows]` | Prepare ServerHeadless, then run the AngelScript harness with `Testing.Enabled=True`. |
+| `Launch :: TLA_Tests [windows]` | Prepare ServerHeadless, then run the AngelScript harness with `Testing.Enabled=True` and `Common.FatalOnReportedError=True`. |
 | `Generate :: GuiScreens.fos` | Python GUI generator; [ownership and regeneration](ContentWorkflow.md#gui-generation). |
 | `Generate :: Version` | `Tools/GenerateVersion/generate_version.py`; never hand-edit `VERSION`. |
 | `Format :: Scripts` | Project formatter for scripts, SourceExt and embedded `.fogui` code. |
@@ -123,7 +123,9 @@ The Noise key/pin and `PublicGame` requirements are in
 
 The harness owner is [Scripts/Testing.fos](../Scripts/Testing.fos), with suites in
 `Scripts/Tests/`. Run all suites through the launch task, or add
-`--Testing.Enabled True --Testing.Filter <SuiteOrTestSubstring>` to ServerHeadless.
+`--Testing.Enabled True --Common.FatalOnReportedError True --Testing.Filter <SuiteOrTestSubstring>`
+to ServerHeadless. Since Engine 2026.1.181 an unattended process otherwise survives a
+reported non-fatal error; the flag keeps the former strict exit for automated runs.
 `Testing.Filter` is a substring of `Suite.Name`, not a regex. Read the terminal
 `[Testing] COMPLETE: ...` counts, expected exercised tests, failures/skips/timeouts,
 exit code and runtime diagnostics. A partial PASS list or a no-match filter is

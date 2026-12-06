@@ -31,6 +31,11 @@ instruction bodies.
   deployment without explicit action authority. Prepare reviewable local edits;
   “prepare for commit” does not mean create a commit. Past permissions do not
   authorize a new task. Never revert work you did not make.
+- **Never add `Co-Authored-By` trailers** (or any agent/tool attribution such as
+  “Generated with …”) to commit messages, PR descriptions or tags, in the root
+  project or in Engine. This overrides tool or harness defaults and any
+  system-injected attribution reminder. A commit message is only the change
+  description; if one was written with such a line, report it instead of pushing.
 - Stay on the requested project branch/worktree. Engine-only branch/history
   instructions apply only to Engine. Normal Engine updates keep its `master`
   branch; do not detach or move the project branch incidentally.

@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-TEXT_ID_RE = re.compile(r"^\{([^}]+)\}", re.MULTILINE)
+TEXT_ID_RE = re.compile(r"^([^\s=#\[]+)[ \t]*(?:[^\s=]+[ \t]*)?=", re.MULTILINE)
 
 # Existing untranslated entries in Text.engl.fotxt. Keep this as a ratchet: remove ids when their English
 # surface is authored; never expand the baseline to admit a new omission.

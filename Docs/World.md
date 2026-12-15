@@ -32,13 +32,13 @@ then neighbors honoring hex parity, otherwise false),
 `MapGetAllEntries`, and `CritterTransferToMapEntry` (random entry of that
 name → `cr.TransferToMap`). Whole-*group* transfers go through
 `GlobalmapGroup::GroupToLoc/GroupToMap`. Leaving to the global map is
-`cr.TransferToGlobal()` (exit grids, scripts, the NoPvp escape RPC).
+`cr.TransferOffMap()` (exit grids, scripts, the NoPvp escape RPC).
 
 ## Global-map groups — [Scripts/GlobalmapGroup.fos](../Scripts/GlobalmapGroup.fos)
 
-- A group is keyed by `GlobalMapTripId` in the script pool
+- A group is keyed by `GlobalMapTripId` (a project property declared and assigned in `GlobalmapGroup.fos` on `OnOffMapCritterIn`; the engine no longer owns trip ids) in the script pool
   `AllGlobalGroups`; members join/leave via engine events
-  `OnGlobalMapCritterIn/Out` with snapshot-checked mutation. When the leader
+  `OnOffMapCritterIn/Out` with snapshot-checked mutation. When the leader
   leaves, **leadership passes to the highest-Charisma member**; the last
   member out destroys the group. Movement checks stop oversized groups when
   their size exceeds `leader.Charisma + leader.PerkMagneticPersonality`.
@@ -98,7 +98,7 @@ the listed alcoholic fuels additionally require `Car.IsBioEngine` (octane
 acts as fuel density); lock/key checks
 (`Car.IsNoLockpick`), skill inspection/repair (repair skill reduces
 `Deterioration` measured against `Car.MaxDeterioration`), and taking the car
-to the global map (`cr.TransferToGlobal()` moves the car with the group;
+to the global map (`cr.TransferOffMap()` moves the car with the group;
 `Car.MovementType` selects movement speed/relief). The remaining fields are `Car.Speed`, `Car.Passability`,
 `Car.DeteriorationRate`, `Car.CrittersCapacity`, `Car.TankVolume`, `Car.FuelConsumption` and `Car.Entrance`;
 they are declared in [ItemProps](../Scripts/ItemProps.fos). Car ownership interacts

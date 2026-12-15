@@ -8,7 +8,7 @@ namespace GlobalmapGroup
 #if SERVER || CLIENT
 
 ///@ RemoteCall Client SetCurrentLocationEntrances(hstring locPid, hstring[] mapEntrances)
-///@ RemoteCall Server ProcessGlobalMapCommand(int32 command, any param1, any param2) MaxBytes 52
+///@ RemoteCall Server ProcessGlobalMapCommand(int32 command, [MaxBytes 24] any param1, [MaxBytes 24] any param2)
 
 // Команды управления группой на глобальной карте
 const int GM_CMD_SETMOVE = 1;     // +r-a*x,y
@@ -120,6 +120,11 @@ void LoadGlobalMapGroupData(Serializer::Serializer load)
 ///@ Setting Common int32 GlobalMap.GlobalMapGroupMaxCount // Макс размер группы (default: 6)
 const timespan TIME_CAN_FOLLOW_GM = Time::Seconds(5); // Может быть меньше таймаута карты
 
+// Номер поездки — группа криттеров вне карты. Его назначал движок (до 2026.1.216), теперь назначает этот модуль:
+// криттер получает номер соседей по группе, первый в группе открывает новую поездку, на карте номер снимается.
+///@ Property Critter Server uint32 GlobalMapTripId Mutable
+///@ Property Game Server uint32 LastGlobalMapTripId Mutable
+
 ///@ Property Game Server int32 LastGlobalMapTrip Mutable Persistent // Индекс последней группы на глобальной карте
 
 // Глобальная карта
@@ -173,8 +178,10 @@ const int GM_INFO_LOCATION = 0x20;
 [[ModuleInit]]
 void InitGlobalmapGroup()
 {
-    Game.OnGlobalMapCritterIn.Subscribe(OnGlobalMapCritterIn);
-    Game.OnGlobalMapCritterOut.Subscribe(OnGlobalMapCritterOut);
+    Game.OnOffMapCritterIn.Subscribe(OnOffMapCritterInAssignTrip, EventPriority::Highest);
+    Game.OnOffMapCritterIn.Subscribe(OnGlobalMapCritterIn);
+    Game.OnOffMapCritterOut.Subscribe(OnGlobalMapCritterOut);
+    Game.OnOffMapCritterOut.Subscribe(OnOffMapCritterOutLeavesTrip, EventPriority::Lowest);
     Game.OnCritterInit.Subscribe(OnCritterInit);
     Worldmap::LoadReliefImage();
 }
@@ -194,6 +201,57 @@ void OnCritterIdle(Critter cr)
         if (cr.Id == group.Rule.Id) {
             GroupMove(group);
         }
+    }
+}
+
+// Криттер едет поездкой соседей по группе вне карты; первый в группе открывает новую поездку, а оставшийся
+// в прежней группе сохраняет свою.
+void AssignTrip(Critter cr)
+{
+    uint64 revision = 0;
+    ident[] memberIds = cr.GetOffMapGroupIds(revision);
+
+    for (int i = 0, j = memberIds.length(); i < j; i++) {
+        if (memberIds[i] == cr.Id) {
+            continue;
+        }
+
+        Critter? member = Game.GetCritter(memberIds[i]);
+        if (member != null && member.GlobalMapTripId != 0) {
+            cr.GlobalMapTripId = member.GlobalMapTripId;
+            return;
+        }
+    }
+
+    if (cr.GlobalMapTripId != 0) {
+        return;
+    }
+
+    Game.LastGlobalMapTripId = Game.LastGlobalMapTripId + 1;
+    cr.GlobalMapTripId = Game.LastGlobalMapTripId;
+}
+
+[[Event]]
+void OnOffMapCritterInAssignTrip(Critter cr)
+{
+    AssignTrip(cr);
+}
+
+// Поездка кончается вместе с выходом из группы вне карты: прочие обработчики выхода ещё видят её номер,
+// а обработчики входа на карту уже нет.
+[[Event]]
+void OnOffMapCritterOutLeavesTrip(Critter cr)
+{
+    cr.GlobalMapTripId = 0;
+}
+
+// Переход в другую группу вне карты не шлёт событие входа, поэтому поездку новой группы криттер получает здесь.
+void TransferToTripGroup(Critter cr, Critter groupCr)
+{
+    cr.TransferToOffMapGroup(groupCr);
+
+    if (!cr.IsDestroyed && cr.MapId == ZERO_IDENT) {
+        AssignTrip(cr);
     }
 }
 
@@ -726,7 +784,7 @@ void CheckForLocationWithoutParking(Critter cr, Item car, float& curX, float& cu
         bool placeFounded = false;
         Entrance::Entry[] entries = Entrance::ParseEntries(map, car.Car.Entrance);
         for (int i = 0; i < entries.length(); i++) {
-            if (map.CheckPlaceForItem(entries[i].Hex, car.ProtoId)) {
+            if (Entrance::CheckPlaceForItem(map, entries[i].Hex, car.ProtoId)) {
                 placeFounded = true;
                 break;
             }
@@ -1152,7 +1210,7 @@ bool GroupToMap(GlobalMapGroup group, Map? map, hstring entry, mpos hexMap, int 
 
             for (int i = 0; i < entries && i < entriesPass; i++) {
                 Entrance::MapGetEntryCoords(map, Tla::ENTRY_CAR, i, car_hex);
-                if (map.CheckPlaceForItem(car_hex, car.ProtoId)) {
+                if (Entrance::CheckPlaceForItem(map, car_hex, car.ProtoId)) {
                     Entrance::MapGetEntryCoords(map, Tla::ENTRY_CAR_CRITTERS, i, hex);
                     entryNum = i;
                     break;
@@ -1166,7 +1224,7 @@ bool GroupToMap(GlobalMapGroup group, Map? map, hstring entry, mpos hexMap, int 
 
             // car_hex и hex уже разрешены в цикле для выбранного entryNum: повторное чтение ENTRY_CAR
             // затирало бы гекс высадки пассажиров гексом самой машины
-            if (!map.CheckPlaceForItem(car_hex, car.ProtoId)) {
+            if (!Entrance::CheckPlaceForItem(map, car_hex, car.ProtoId)) {
                 Messaging::Info(rule, TextPackKey(TextPackName::Game, "" + (MsgStr::STR_GLOBAL_CAR_PLACE_NOT_FOUND)));
                 return false;
             }
@@ -1194,7 +1252,7 @@ bool GroupToMap(GlobalMapGroup group, Map? map, hstring entry, mpos hexMap, int 
 
             for (int i = 0; i < entries && i < entriesPass; i++) {
                 Entrance::MapGetEntryCoords(map, Tla::ENTRY_CAR, i, car_hex);
-                if (map.CheckPlaceForItem(car_hex, car.ProtoId)) {
+                if (Entrance::CheckPlaceForItem(map, car_hex, car.ProtoId)) {
                     Entrance::MapGetEntryCoords(map, Tla::ENTRY_CAR_CRITTERS, i, hex);
                     entryNum = i;
                     break;
@@ -1404,7 +1462,7 @@ void GroupMove(GlobalMapGroup group) // 3hits
 
             group.ProcessLastTick = tick - Time::Milliseconds(dtime.milliseconds % Settings.GlobalMap.GlobalMapMoveTime);
 
-            if (rule.ControlledByPlayer && rule.IsDead()) // && rule.IsOffline() )
+            if (rule.ControlledByPlayer && CritterLife::IsDead(rule)) // && rule.IsOffline() )
             {
                 group.Stop();
                 ProcessGroup(rule, group, GLOBAL_PROCESS_STOPPED);
@@ -1582,7 +1640,7 @@ void ProcessGlobalMapCommandImpl(Player player, int command, any param1, any par
             break;
         }
 
-        cl.TransferToGlobalGroup(rule);
+        TransferToTripGroup(cl, rule);
         if (cl.GetMap() == null) { // TODO: проверить, что успевает покинуть карту
             break;
         }

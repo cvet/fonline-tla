@@ -1,0 +1,188 @@
+// CritterLife — жизненное состояние криттера (Alive/Knockout/Dead), которое движок 2026.1.216 больше не хранит.
+// Ключевые обязанности: объявление перечисления и свойства Condition с прежними именами (сохранённые данные и
+// авторские карты остаются валидными), проверки IsAlive/IsKnockout/IsDead, отбор криттеров по жизни поверх отбора
+// движка по владельцу (Find), смена состояния SetCondition с показом перехода наблюдателям.
+// Сторона: COMMON (проверки), SERVER (SetCondition и отбор по жизни на карте).
+namespace CritterLife
+{
+
+// Оглушённый жив, но лежит без сознания до подъёма.
+///@ Enum CritterCondition Alive = 0
+///@ Enum CritterCondition Knockout = 1
+///@ Enum CritterCondition Dead = 2
+
+///@ MigrationRule Property Critter Rename Cond Condition
+///@ Property Critter Common CritterCondition Condition Mutable PublicSync Persistent
+
+// Отбор по жизни поверх отбора движка по владельцу: живые включают оглушённых.
+enum Find
+{
+    NonDead,
+    Dead,
+    NonDeadPlayers,
+    DeadPlayers,
+    NonDeadNpc,
+    DeadNpc,
+    AnyNpc, // все не игроки независимо от жизни
+}
+
+bool IsAlive(Critter cr)
+{
+    return cr.Condition == CritterCondition::Alive;
+}
+
+bool IsKnockout(Critter cr)
+{
+    return cr.Condition == CritterCondition::Knockout;
+}
+
+bool IsDead(Critter cr)
+{
+    return cr.Condition == CritterCondition::Dead;
+}
+
+// Отбор по владельцу, который делает движок: игроки, не игроки или все.
+CritterFindType GetOwnerFind(Find find)
+{
+    switch (find) {
+    case Find::NonDeadPlayers:
+    case Find::DeadPlayers:
+        return CritterFindType::Players;
+    case Find::NonDeadNpc:
+    case Find::DeadNpc:
+    case Find::AnyNpc:
+        return CritterFindType::NonPlayers;
+    default:
+        return CritterFindType::Any;
+    }
+}
+
+// Нужны ли мёртвые (иначе нужны не мёртвые) криттеры.
+bool IsDeadFind(Find find)
+{
+    return find == Find::Dead || find == Find::DeadPlayers || find == Find::DeadNpc;
+}
+
+// Оставляет в выборке движка только криттеров нужной жизни, сохраняя порядок остальных.
+Critter[] KeepLife(Critter[] critters, Find find)
+{
+    if (find == Find::AnyNpc) {
+        return critters;
+    }
+
+    bool keepDead = IsDeadFind(find);
+    Critter[] result = {};
+
+    for (int i = 0, j = critters.length(); i < j; i++) {
+        if (IsDead(critters[i]) == keepDead) {
+            result.insertLast(critters[i]);
+        }
+    }
+
+    return result;
+}
+
+// Первый криттер нужной жизни из выборки движка, иначе null.
+Critter? FirstOfLife(Critter[] critters, Find find)
+{
+    if (find == Find::AnyNpc) {
+        return critters.length() != 0 ? critters[0] : null;
+    }
+
+    bool keepDead = IsDeadFind(find);
+
+    for (int i = 0, j = critters.length(); i < j; i++) {
+        if (IsDead(critters[i]) == keepDead) {
+            return critters[i];
+        }
+    }
+
+    return null;
+}
+
+// Выборки движка с отбором по жизни: те же аргументы, что у методов Map/Critter, а вместо типа отбора — Find.
+Critter[] GetCritters(Map map, Find find)
+{
+    return KeepLife(map.GetCritters(GetOwnerFind(find)), find);
+}
+
+Critter[] GetCritters(Map map, hstring pid, Find find)
+{
+    return KeepLife(map.GetCritters(pid, GetOwnerFind(find)), find);
+}
+
+Critter[] GetCrittersInRadius(Map map, mpos hex, int radius, Find find)
+{
+    return KeepLife(map.GetCrittersInRadius(hex, radius, GetOwnerFind(find)), find);
+}
+
+Critter[] GetCrittersInPath(Map map, mpos fromHex, mpos toHex, float angle, int dist, Find find)
+{
+    return KeepLife(map.GetCrittersInPath(fromHex, toHex, angle, dist, GetOwnerFind(find)), find);
+}
+
+#if SERVER
+
+Critter[] GetCritters(Map map, CritterProperty property, int propertyValue, Find find)
+{
+    return KeepLife(map.GetCritters(property, propertyValue, GetOwnerFind(find)), find);
+}
+
+Critter? GetCritter(Map map, CritterProperty property, int propertyValue, Find find)
+{
+    return FirstOfLife(map.GetCritters(property, propertyValue, GetOwnerFind(find)), find);
+}
+
+Critter[] GetCritters(Critter cr, CritterSeeType seeType, Find find)
+{
+    return KeepLife(cr.GetCritters(seeType, GetOwnerFind(find)), find);
+}
+
+Critter[] GetCrittersInPath(Map map, mpos fromHex, mpos toHex, float angle, int dist, Find find, mpos& preBlockHex, mpos& blockHex)
+{
+    return KeepLife(map.GetCrittersInPath(fromHex, toHex, angle, dist, GetOwnerFind(find), preBlockHex, blockHex), find);
+}
+
+#endif
+
+// Первый живой криттер на гексе, иначе любой: занятость гекса проверяют без учёта жизни.
+Critter? GetCritterOnHex(Map map, mpos hex)
+{
+    Critter[] critters = map.GetCrittersOnHex(hex, CritterFindType::Any);
+    Critter? alive = FirstOfLife(critters, Find::NonDead);
+    if (alive != null) {
+        return alive;
+    }
+
+    return critters.length() != 0 ? critters[0] : null;
+}
+
+#if SERVER
+
+// Меняет состояние и показывает переход игроку-владельцу и наблюдателям: клиентская анимация перехода
+// запускается по действию, а пришедшее следом свойство обновляет позу покоя.
+void SetCondition(Critter cr, CritterCondition cond, CritterActionAnim actionAnim, AbstractItem? contextItem)
+{
+    CritterCondition prevCond = cr.Condition;
+    if (prevCond == cond) {
+        return;
+    }
+
+    CritterAction action;
+    if (cond == CritterCondition::Dead) {
+        action = CritterAction::Dead;
+    }
+    else if (cond == CritterCondition::Knockout) {
+        action = CritterAction::Knockout;
+    }
+    else {
+        action = prevCond == CritterCondition::Knockout ? CritterAction::StandUp : CritterAction::Respawn;
+    }
+
+    CritterActionCalls::Action(cr, action, int(actionAnim), contextItem);
+    cr.Condition = cond;
+}
+
+#endif
+
+}

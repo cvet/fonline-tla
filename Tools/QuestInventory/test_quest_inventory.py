@@ -50,20 +50,20 @@ Speech 2
     Demand Property Player Unbound != 4
 """
 RUSS_TEXTS = """\
-{CritterProperty::Complete}{QName}{Арройо}
-{CritterProperty::Complete}{QDesc}{Описание}
-{CritterProperty::Complete}{0}{Шаг ноль}
-{CritterProperty::Complete}{1}{Шаг один}
-{CritterProperty::PackEnglName}{QName}{Англ}
-{CritterProperty::PackEnglName}{QDesc}{Описание}
-{CritterProperty::PackDescOnly}{QDesc}{Только описание}
+CritterProperty::Complete QName = "Арройо"
+CritterProperty::Complete QDesc = "Описание"
+CritterProperty::Complete 0 = "Шаг ноль"
+CritterProperty::Complete 1 = "Шаг один"
+CritterProperty::PackEnglName QName = "Англ"
+CritterProperty::PackEnglName QDesc = "Описание"
+CritterProperty::PackDescOnly QDesc = "Только описание"
 """
 ENGL_TEXTS = """\
-{CritterProperty::Complete}{QName}{Arroyo}
-{CritterProperty::Complete}{QDesc}{Description}
-{CritterProperty::Complete}{7}{Ignored}
-{CritterProperty::PackDescOnly}{QDesc}{Description only}
-{CritterProperty::PackEnglName}{QDesc}{Missing name}
+CritterProperty::Complete QName = "Arroyo"
+CritterProperty::Complete QDesc = "Description"
+CritterProperty::Complete 7 = "Ignored"
+CritterProperty::PackDescOnly QDesc = "Description only"
+CritterProperty::PackEnglName QDesc = "Missing name"
 """
 USER_SCRIPT = """\
 // textual reference fixtures

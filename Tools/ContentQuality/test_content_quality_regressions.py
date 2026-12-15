@@ -131,24 +131,24 @@ class ContentQualityRegressionTests(unittest.TestCase):
             self.run_english_contract("test_dialogs_without_english_block_match_baseline")
 
     def test_clean_new_english_pack_is_allowed(self) -> None:
-        self.write_file("Texts/Clean.engl.fotxt", "{100}{}{English only}\n")
+        self.write_file("Texts/Clean.engl.fotxt", "100 = \"English only\"\n")
         self.write_english_baseline()
         self.run_english_contract("test_cyrillic_entries_match_identity_baseline")
         self.run_english_contract("test_dialogs_without_english_block_match_baseline")
 
     def test_plain_english_pack_entries_are_scanned(self) -> None:
-        self.write_file("Texts/Plain.engl.fotxt", "{100}{}{Текст} \t\n{200}{}{English}\n")
+        self.write_file("Texts/Plain.engl.fotxt", "100 = \"Текст\" \t\n200 = \"English\"\n")
         self.write_english_baseline({"Texts/Plain.engl.fotxt": ["{100}{}"]})
         self.run_english_contract("test_cyrillic_entries_match_identity_baseline")
-        self.write_file("Texts/Plain.engl.fotxt", "{100}{}{English}\n{200}{}{Текст}\n")
+        self.write_file("Texts/Plain.engl.fotxt", "100 = \"English\"\n200 = \"Текст\"\n")
         with self.assertRaises(AssertionError):
             self.run_english_contract("test_cyrillic_entries_match_identity_baseline")
 
     def test_qname_only_quest_property_is_rejected_in_russian(self) -> None:
         self.write_quest_fixture(
             "QNameOnly",
-            russian_entries="{CritterProperty::QNameOnly}{QName}{Город}\n",
-            english_entries="{CritterProperty::QNameOnly}{1}{Started}\n",
+            russian_entries="CritterProperty::QNameOnly QName = \"Город\"\n",
+            english_entries="CritterProperty::QNameOnly 1 = \"Started\"\n",
         )
         with self.assertRaises(AssertionError):
             self.run_quest_contract(
@@ -158,8 +158,8 @@ class ContentQualityRegressionTests(unittest.TestCase):
     def test_qname_only_quest_property_is_rejected_in_english(self) -> None:
         self.write_quest_fixture(
             "QNameOnly",
-            russian_entries="{CritterProperty::QNameOnly}{1}{Начато}\n",
-            english_entries="{CritterProperty::QNameOnly}{QName}{City}\n",
+            russian_entries="CritterProperty::QNameOnly 1 = \"Начато\"\n",
+            english_entries="CritterProperty::QNameOnly QName = \"City\"\n",
         )
         with self.assertRaises(AssertionError):
             self.run_quest_contract(
@@ -168,25 +168,25 @@ class ContentQualityRegressionTests(unittest.TestCase):
 
     def test_additional_missing_english_state_for_known_gap_is_rejected(self) -> None:
         russian_entries = (
-            "{CritterProperty::Gapped}{QName}{Имя}\n"
-            "{CritterProperty::Gapped}{QDesc}{Описание}\n"
-            "{CritterProperty::Gapped}{1}{Начато}\n"
-            "{CritterProperty::Gapped}{2}{Завершено}\n"
+            "CritterProperty::Gapped QName = \"Имя\"\n"
+            "CritterProperty::Gapped QDesc = \"Описание\"\n"
+            "CritterProperty::Gapped 1 = \"Начато\"\n"
+            "CritterProperty::Gapped 2 = \"Завершено\"\n"
         )
         self.write_quest_fixture(
             "Gapped",
             russian_entries=russian_entries,
             english_entries=(
-                "{CritterProperty::Gapped}{QName}{Name}\n"
-                "{CritterProperty::Gapped}{QDesc}{Description}\n"
-                "{CritterProperty::Gapped}{1}{Started}\n"
+                "CritterProperty::Gapped QName = \"Name\"\n"
+                "CritterProperty::Gapped QDesc = \"Description\"\n"
+                "CritterProperty::Gapped 1 = \"Started\"\n"
             ),
         )
         quest_coverage.KNOWN_RUSSIAN_ONLY_KEYS = {("Gapped", "2")}
         self.run_quest_contract("test_quest_russian_only_keys_match_baseline")
         self.write_file(
             "Texts/Quest.russ.fotxt",
-            russian_entries + "{CritterProperty::Gapped}{3}{Новое}\n",
+            russian_entries + "CritterProperty::Gapped 3 = \"Новое\"\n",
         )
         with self.assertRaises(AssertionError):
             self.run_quest_contract("test_quest_russian_only_keys_match_baseline")
@@ -195,16 +195,16 @@ class ContentQualityRegressionTests(unittest.TestCase):
         self.write_quest_fixture(
             "Complete",
             russian_entries=(
-                "{CritterProperty::Complete}{QName}{Имя}\n"
-                "{CritterProperty::Complete}{QDesc}{Описание}\n"
-                "{CritterProperty::Complete}{1}{Начато}\n"
-                "{CritterProperty::Complete}{2}{Завершено}\n"
+                "CritterProperty::Complete QName = \"Имя\"\n"
+                "CritterProperty::Complete QDesc = \"Описание\"\n"
+                "CritterProperty::Complete 1 = \"Начато\"\n"
+                "CritterProperty::Complete 2 = \"Завершено\"\n"
             ),
             english_entries=(
-                "{CritterProperty::Complete}{QName}{Name}\n"
-                "{CritterProperty::Complete}{QDesc}{Description}\n"
-                "{CritterProperty::Complete}{1}{Started}\n"
-                "{CritterProperty::Complete}{2}{Finished}\n"
+                "CritterProperty::Complete QName = \"Name\"\n"
+                "CritterProperty::Complete QDesc = \"Description\"\n"
+                "CritterProperty::Complete 1 = \"Started\"\n"
+                "CritterProperty::Complete 2 = \"Finished\"\n"
             ),
         )
         for method_name in (
@@ -217,10 +217,10 @@ class ContentQualityRegressionTests(unittest.TestCase):
 
     def test_invalid_utf8_in_russian_quest_pack_is_not_replaced(self) -> None:
         self.write_quest_fixture(
-            "Complete", "{CritterProperty::Complete}{1}{Начато}\n",
-            "{CritterProperty::Complete}{1}{Started}\n",
+            "Complete", "CritterProperty::Complete 1 = \"Начато\"\n",
+            "CritterProperty::Complete 1 = \"Started\"\n",
         )
-        (self.root / "Texts/Quest.russ.fotxt").write_bytes(b"{CritterProperty::Complete}{1}{\xff}\n")
+        (self.root / "Texts/Quest.russ.fotxt").write_bytes(b"CritterProperty::Complete 1 = \"\xff\"\n")
         with self.assertRaises(UnicodeDecodeError):
             self.run_quest_contract("test_every_quest_property_has_nonzero_state_text_in_both_languages")
 

@@ -36,8 +36,8 @@ quest is a contract between four pieces:
    writes (`cr.KlamBobWater = ...`) in the quest's server module. Dialog
    demands gate the transitions (`Demand Property Player X == N`).
 3. **Texts**: `Texts/Quest.russ.fotxt` / `Quest.engl.fotxt` map state to
-   player-visible progress: `{CritterProperty::X}{N}{text}` per state value,
-   `{CritterProperty::X}{QName}{City}` and `{...}{QDesc}{summary}`. Text ids
+   player-visible progress: `CritterProperty::X N = "text"` per state value,
+   `CritterProperty::X QName = "City"` and `CritterProperty::X QDesc = "summary"`. Text ids
    are two-token identities: property prefix and state/`QName`/`QDesc`.
    The new `Tools/ContentQuality/test_quest_text_coverage.py` checks declared
    properties and known pack gaps; it does not prove that every reachable
@@ -130,7 +130,7 @@ and representative quests.
 
 - **Identity**: property `KlamKuklachev` declared in the owning module
   `Scripts/KlamJura.fos` (`Quest = 145`, `Max = 3`, int32 — not uint8).
-  Texts: `Texts/Quest.engl.fotxt` `{CritterProperty::KlamKuklachev}{1..3}` +
+  Texts: `Texts/Quest.engl.fotxt` `CritterProperty::KlamKuklachev 1..3` +
   QName/QDesc (Klamath).
 - **Files**: `Dialogs/klam_jura.fodlg` (Юрасик Долл), `Scripts/KlamJura.fos`
   (`[[DialogResult]] Replay` starts a 10–30 game-minute `[[TimeEvent]]` that

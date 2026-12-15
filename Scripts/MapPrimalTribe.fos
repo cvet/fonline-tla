@@ -108,12 +108,12 @@ void initQuest(Map map)
     GetAD();
 
     // Сначала мужчины, затем женщины в один массив; menCount — граница между ними.
-    Critter[] citizens = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_MEN, CritterFindType::Npc);
+    Critter[] citizens = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_MEN, CritterFindType::NonPlayers);
     int menCount = citizens.length();
-    citizens.insertLast(map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_WOMEN, CritterFindType::Npc));
+    citizens.insertLast(map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_WOMEN, CritterFindType::NonPlayers));
 
     // Если на карте уже есть живые рейдеры — набег считается идущим.
-    if (map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterFindType::NonDeadNpc).length() > 0) {
+    if (CritterLife::GetCritters(map, CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterLife::Find::NonDeadNpc).length() > 0) {
         AttackRuns = true;
     }
 
@@ -215,7 +215,7 @@ void ChangeTarget(Critter crit)
         return;
     }
 
-    Critter[] raiders = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterFindType::NonDeadNpc);
+    Critter[] raiders = CritterLife::GetCritters(map, CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterLife::Find::NonDeadNpc);
     if (raiders.isEmpty()) {
         AttackRuns = false;
     }
@@ -257,7 +257,7 @@ void CChangeTarget(any value)
         return;
     }
 
-    if (crit.IsDead() || !AttackRuns) {
+    if (CritterLife::IsDead(crit) || !AttackRuns) {
         return;
     }
 
@@ -266,7 +266,7 @@ void CChangeTarget(any value)
         return;
     }
 
-    Critter[] raiders = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterFindType::NonDeadNpc);
+    Critter[] raiders = CritterLife::GetCritters(map, CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterLife::Find::NonDeadNpc);
     if (raiders.isEmpty()) {
         AttackRuns = false;
         return;
@@ -274,7 +274,8 @@ void CChangeTarget(any value)
 
     Critter target = raiders[Game.Random(0, raiders.length() - 1)];
     // Пока воркер ждал цель, защитник или рейдер могли уйти с карты либо завершить бой.
-    if (!AttackRuns || crit.MapId != map.Id || target.MapId != map.Id || crit.IsDead() || !target.IsAlive() || target.NpcRole != ROLE_TRIB_RAIDER) {
+    if (!AttackRuns || crit.MapId != map.Id || target.MapId != map.Id || CritterLife::IsDead(crit) || !CritterLife::IsAlive(target) ||
+        target.NpcRole != ROLE_TRIB_RAIDER) {
         Game.StartTimeEvent(TargetChangeTime(), CChangeTarget, value); // сохраняемый отложенный вызов
         return;
     }
@@ -296,8 +297,8 @@ void RaiderDead(Critter crit, Critter? killer)
     }
 
     // count — оставшиеся живые рейдеры, countAll — всего рейдеров (для проверки «убиты все»).
-    int count = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterFindType::NonDeadNpc).length();
-    int countAll = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterFindType::Npc).length();
+    int count = CritterLife::GetCritters(map, CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterLife::Find::NonDeadNpc).length();
+    int countAll = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterFindType::NonPlayers).length();
 
     if (killer != null) {
         if (!killer.ControlledByPlayer && killer.NpcRole != ROLE_TRIB_RAIDER) {
@@ -429,7 +430,7 @@ void RaiderChangeTarget(any value)
         return;
     }
 
-    if (raider.IsDead()) {
+    if (CritterLife::IsDead(raider)) {
         return;
     }
 
@@ -438,8 +439,8 @@ void RaiderChangeTarget(any value)
         return;
     }
 
-    auto mens = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_MEN, CritterFindType::NonDeadNpc);
-    auto womens = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_WOMEN, CritterFindType::NonDeadNpc);
+    auto mens = CritterLife::GetCritters(map, CritterProperty::NpcRole, ROLE_TRIB_MEN, CritterLife::Find::NonDeadNpc);
+    auto womens = CritterLife::GetCritters(map, CritterProperty::NpcRole, ROLE_TRIB_WOMEN, CritterLife::Find::NonDeadNpc);
     int citizenCount = mens.length() + womens.length();
 
     // Жителей не осталось — племя вырезано: рейдер уходит, набег завершается с провалом.
@@ -452,7 +453,7 @@ void RaiderChangeTarget(any value)
         ScheduleQuestStat();
     }
     else {
-        Critter[] players = map.GetCritters(CritterFindType::NonDeadPlayers);
+        Critter[] players = CritterLife::GetCritters(map, CritterLife::Find::NonDeadPlayers);
 
         // Выбор цели: половина шанса (или при отсутствии игроков) — житель, иначе случайный игрок.
         Critter target;
@@ -498,7 +499,7 @@ void SpawnRaiders(ident mapId, int entGroup, int dialogId, int mobLevel)
     }
 
     // Снимаем прошлых рейдеров, чтобы волны не накапливались.
-    Critter[] raiders = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterFindType::Npc);
+    Critter[] raiders = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterFindType::NonPlayers);
     Game.DestroyCritters(raiders);
 
     // DestroyCritters реэнтрантен через события смерти/уничтожения, поэтому карта перечитывается.
@@ -532,16 +533,16 @@ void SpawnRaiders(ident mapId, int entGroup, int dialogId, int mobLevel)
     }
 
     // Мужчины-жители начинают перенацеливаться на рейдеров.
-    Critter[] citizensM = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_MEN, CritterFindType::NonDeadNpc);
+    Critter[] citizensM = CritterLife::GetCritters(map, CritterProperty::NpcRole, ROLE_TRIB_MEN, CritterLife::Find::NonDeadNpc);
     for (int i = 0; i < citizensM.length(); i++) {
         Critter citizen = citizensM[i];
-        if (citizen.MapId == map.Id && citizen.IsAlive()) {
+        if (citizen.MapId == map.Id && CritterLife::IsAlive(citizen)) {
             Game.StartTimeEvent(ZERO_TIMESPAN, CChangeTarget, citizen.Id); // сохраняемый отложенный вызов
         }
     }
 
     // Женщины-жители начинают периодически убегать и не возвращаются домой во время набега.
-    Critter[] citizensW = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_WOMEN, CritterFindType::NonDeadNpc);
+    Critter[] citizensW = CritterLife::GetCritters(map, CritterProperty::NpcRole, ROLE_TRIB_WOMEN, CritterLife::Find::NonDeadNpc);
     for (int i = 0; i < citizensW.length(); i++) {
         Critter citizen = citizensW[i];
         Game.StartTimeEvent(RunPeriod(), RunRandom, citizen.Id);
@@ -655,7 +656,7 @@ void RunRandom(any value)
         return;
     }
 
-    int count = map.GetCritters(CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterFindType::NonDeadNpc).length();
+    int count = CritterLife::GetCritters(map, CritterProperty::NpcRole, ROLE_TRIB_RAIDER, CritterLife::Find::NonDeadNpc).length();
     if (count == 0) {
         if (Game.TribRaid) {
             ScheduleQuestStat();

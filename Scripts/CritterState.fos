@@ -13,7 +13,7 @@ namespace CritterState
 ///@ Property Critter Server CritterActionAnim ActionAnimKnockoutEnd Mutable Persistent
 ///@ Event Server Game OnCritterRespawn(Critter critter)
 ///@ Event Server Game OnCritterKnockout(Critter critter)
-///@ RemoteCall Server Rpc_Wait(int32 ms) MaxBytes 4
+///@ RemoteCall Server Rpc_Wait(int32 ms)
 
 [[ModuleInit]]
 void InitCritterState()
@@ -35,7 +35,7 @@ void OnCritterInit(Critter cr, bool firstTime)
 [[TimeEvent]]
 void OnCritterIdle(Critter cr)
 {
-    if (cr.IsKnockout()) {
+    if (CritterLife::IsKnockout(cr)) {
         TryUpOnKnockout(cr);
     }
 }
@@ -44,7 +44,7 @@ void OnCritterIdle(Critter cr)
 void ToDead(Critter cr, CritterActionAnim actionAnim, Critter? killer)
 {
     // Уже мёртв
-    if (cr.IsDead()) {
+    if (CritterLife::IsDead(cr)) {
         return;
     }
 
@@ -57,7 +57,7 @@ void ToDead(Critter cr, CritterActionAnim actionAnim, Critter? killer)
     }
 
     cr.DeadActionAnim = actionAnim;
-    cr.SetCondition(CritterCondition::Dead, actionAnim, null);
+    CritterLife::SetCondition(cr, CritterCondition::Dead, actionAnim, null);
 
     // Отменяем маршрут и синхронизируем остановку со всеми клиентами до событий смерти.
     cr.StopMoving();
@@ -73,11 +73,11 @@ void ToDead(Critter cr, CritterActionAnim actionAnim, Critter? killer)
 bool ToAlive(Critter cr)
 {
     // Уже жив
-    if (cr.IsAlive()) {
+    if (CritterLife::IsAlive(cr)) {
         return true;
     }
 
-    if (cr.IsDead()) {
+    if (CritterLife::IsDead(cr)) {
         Map? map = cr.GetMap();
         if (map == null) {
             throw("Critter on global map");
@@ -87,16 +87,16 @@ bool ToAlive(Critter cr)
             throw("Hexes is busy");
         }
 
-        cr.SetCondition(CritterCondition::Alive, CritterActionAnim::None, null);
+        CritterLife::SetCondition(cr, CritterCondition::Alive, CritterActionAnim::None, null);
 
         if (cr.CurrentHp < 1) {
             cr.CurrentHp = 1;
         }
 
-        cr.Action(CritterAction::Respawn, 0, null);
+        CritterActionCalls::Action(cr, CritterAction::Respawn, 0, null);
         Game.OnCritterRespawn.Fire(cr);
     }
-    else if (cr.IsKnockout()) {
+    else if (CritterLife::IsKnockout(cr)) {
         if (cr.CurrentHp <= 0) {
             cr.CurrentHp = 1;
         }
@@ -157,12 +157,12 @@ class KnockoutTracer : LineTracer::ITraceContext
 void ToKnockout(Critter cr, CritterActionAnim actionAnimBegin, CritterActionAnim actionAnimIdle, CritterActionAnim actionAnimEnd, int lostAp, mpos knockHex)
 {
     // Уже в нокауте — только увеличиваем долг AP
-    if (cr.IsKnockout()) {
+    if (CritterLife::IsKnockout(cr)) {
         cr.KnockoutAp += lostAp;
         return;
     }
 
-    if (cr.IsDead()) {
+    if (CritterLife::IsDead(cr)) {
         throw("Critter is dead");
     }
 
@@ -187,7 +187,7 @@ void ToKnockout(Critter cr, CritterActionAnim actionAnimBegin, CritterActionAnim
     // Перемещаем на найденное место
     cr.TransferToHex(tracer.EndHex, dir);
     cr.KnockoutActionAnim = actionAnimIdle;
-    cr.SetCondition(CritterCondition::Knockout, actionAnimBegin, null);
+    CritterLife::SetCondition(cr, CritterCondition::Knockout, actionAnimBegin, null);
     cr.ActionAnimKnockoutEnd = actionAnimEnd;
     cr.KnockoutAp = lostAp;
 
@@ -222,7 +222,7 @@ void TryUpOnKnockout(Critter cr)
     }
 
     // Встаём
-    cr.SetCondition(CritterCondition::Alive, cr.ActionAnimKnockoutEnd, null);
+    CritterLife::SetCondition(cr, CritterCondition::Alive, cr.ActionAnimKnockoutEnd, null);
     CritterState::Wait(cr, Settings.Movement.Breaktime);
 }
 

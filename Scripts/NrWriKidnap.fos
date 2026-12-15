@@ -184,7 +184,7 @@ void ResetHostileIfNoPlayers(Location loc)
         // Если убит охранник, возрождаем его
         if (loc.NRWriGuardDead != ZERO_IDENT) {
             Critter? cr = Game.GetCritter(loc.NRWriGuardDead);
-            if (cr != null && !cr.ControlledByPlayer && cr.IsDead()) {
+            if (cr != null && !cr.ControlledByPlayer && CritterLife::IsDead(cr)) {
                 loc.NRWriGuardDead = ZERO_IDENT;
                 CritterState::ToAlive(cr);
             }
@@ -225,8 +225,8 @@ void AcceptAttack(Map map)
         SetHostile(map.GetLocation(), true);
     }
 
-    Critter[] marodeurs = map.GetCritters(CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterFindType::NonDeadNpc);
-    Critter[] players = map.GetCritters(CritterFindType::NonDeadPlayers);
+    Critter[] marodeurs = CritterLife::GetCritters(map, CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterLife::Find::NonDeadNpc);
+    Critter[] players = CritterLife::GetCritters(map, CritterLife::Find::NonDeadPlayers);
     for (int i = 0; i < marodeurs.length(); i++) {
         Critter marodeur = marodeurs[i];
         for (int j = 0; j < players.length(); j++) {
@@ -260,10 +260,10 @@ void MapLoop(Map map)
         return;
     }
 
-    Critter[] players = map.GetCritters(CritterFindType::NonDeadPlayers);
+    Critter[] players = CritterLife::GetCritters(map, CritterLife::Find::NonDeadPlayers);
     for (int i = 0; i < players.length(); i++) {
         Critter player = players[i];
-        Critter[] marodeurs = map.GetCrittersInRadius(player.Hex, RADIUS_SEARCH_MARODEUR, CritterFindType::NonDeadNpc);
+        Critter[] marodeurs = CritterLife::GetCrittersInRadius(map, player.Hex, RADIUS_SEARCH_MARODEUR, CritterLife::Find::NonDeadNpc);
         if (!marodeurs.isEmpty()) {
             Critter npc = marodeurs[0];
             if (npc.NpcRole == NPC_ROLE_MARODEUR) {
@@ -311,7 +311,7 @@ void HostileInit(Critter cr, bool firstTime)
 [[Event]]
 EventResult HostileAttack(Critter cr, Critter target, Item weapon, int weaponMode, ProtoItem ammo)
 {
-    if (target.ControlledByPlayer && !target.IsDead() && !IsHostile(cr.GetMap())) {
+    if (target.ControlledByPlayer && !CritterLife::IsDead(target) && !IsHostile(cr.GetMap())) {
         if (Game.Random(1, 2) == 1) {
             AcceptAttack(cr.GetMap());
             Messaging::SayShout(cr, TextPackKey(TextPackName::Text, "" + (STR_GUARD_SHOUT)));
@@ -403,14 +403,14 @@ void Alarm(Critter player, StaticItem trigger, bool entered, mdir dir)
     }
 
     Location loc = map.GetLocation();
-    Critter? guard = map.GetCritter(CritterProperty::NpcRole, NPC_ROLE_GUARD, CritterFindType::Npc);
+    Critter? guard = map.GetCritter(CritterProperty::NpcRole, NPC_ROLE_GUARD, CritterFindType::NonPlayers);
     if (guard == null) {
         return;
     }
 
-    Critter? npc = map.GetCritter(CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterFindType::NonDeadNpc);
-    if (player.MapId != map.Id || map.GetLocation().Id != loc.Id || guard.MapId != map.Id || guard.IsDead() || !player.ControlledByPlayer || IsHostile(map) ||
-        player.NRWriKidnap == 2 || player.NRWriKidnap == 4) {
+    Critter? npc = CritterLife::GetCritter(map, CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterLife::Find::NonDeadNpc);
+    if (player.MapId != map.Id || map.GetLocation().Id != loc.Id || guard.MapId != map.Id || CritterLife::IsDead(guard) || !player.ControlledByPlayer ||
+        IsHostile(map) || player.NRWriKidnap == 2 || player.NRWriKidnap == 4) {
         return;
     }
 
@@ -436,13 +436,14 @@ void CheckSneak(Critter player, StaticItem trigger, bool entered, mdir dir)
     }
 
     Location loc = map.GetLocation();
-    Critter? guard = map.GetCritter(CritterProperty::NpcRole, NPC_ROLE_GUARD, CritterFindType::Npc);
+    Critter? guard = map.GetCritter(CritterProperty::NpcRole, NPC_ROLE_GUARD, CritterFindType::NonPlayers);
     if (guard == null) {
         return;
     }
 
-    Critter? npc = map.GetCritter(CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterFindType::NonDeadNpc);
-    if (player.MapId != map.Id || map.GetLocation().Id != loc.Id || guard.MapId != map.Id || guard.IsDead() || !player.ControlledByPlayer || IsHostile(map)) {
+    Critter? npc = CritterLife::GetCritter(map, CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterLife::Find::NonDeadNpc);
+    if (player.MapId != map.Id || map.GetLocation().Id != loc.Id || guard.MapId != map.Id || CritterLife::IsDead(guard) || !player.ControlledByPlayer ||
+        IsHostile(map)) {
         return;
     }
 
@@ -564,9 +565,9 @@ void UpdateQuestStatus(Map? map, Critter? cr)
         return;
     }
 
-    bool wrightAlive = !map.GetCritters(CritterProperty::NpcRole, NPC_ROLE_WRIGHT, CritterFindType::NonDeadNpc).isEmpty();
-    bool wrightDead = !map.GetCritters(CritterProperty::NpcRole, NPC_ROLE_WRIGHT, CritterFindType::DeadNpc).isEmpty();
-    bool marodeursAlive = !map.GetCritters(CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterFindType::NonDeadNpc).isEmpty();
+    bool wrightAlive = !CritterLife::GetCritters(map, CritterProperty::NpcRole, NPC_ROLE_WRIGHT, CritterLife::Find::NonDeadNpc).isEmpty();
+    bool wrightDead = !CritterLife::GetCritters(map, CritterProperty::NpcRole, NPC_ROLE_WRIGHT, CritterLife::Find::DeadNpc).isEmpty();
+    bool marodeursAlive = !CritterLife::GetCritters(map, CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterLife::Find::NonDeadNpc).isEmpty();
 
     int status = 0;
     if (!wrightAlive && !wrightDead && marodeursAlive) {
@@ -640,7 +641,7 @@ void WrightAttack(Critter cr)
 
     AcceptAttack(map);
 
-    Critter[] marodeurs = map.GetCritters(CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterFindType::NonDeadNpc);
+    Critter[] marodeurs = CritterLife::GetCritters(map, CritterProperty::NpcRole, NPC_ROLE_MARODEUR, CritterLife::Find::NonDeadNpc);
     for (int i = 0; i < marodeurs.length(); i++) {
         Critter marodeur = marodeurs[i];
         EnemyStack::AddEnemyToStack(marodeur, cr.Id);

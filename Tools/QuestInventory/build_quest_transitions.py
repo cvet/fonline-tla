@@ -41,7 +41,7 @@ QUEST_DECL_RE = re.compile(
     r"^///@\s+Property\s+Critter\s+\w+\s+\S+\s+(?P<name>\w+)\b(?P<rest>.*)$"
 )
 GROUP_RE = re.compile(r"\bGroup\s*=\s*(?P<group>\w+)")
-QNAME_RE = re.compile(r"^\{CritterProperty::(?P<prop>\w+)\}\{QName\}\{(?P<city>[^}]*)\}", re.MULTILINE)
+QNAME_RE = re.compile(r"^CritterProperty::(?P<prop>\w+)[ \t]+QName[ \t]*=[ \t]*\"(?P<city>.*)\"[ \t\r]*$", re.MULTILINE)
 DIALOG_ID_RE = re.compile(r"^\s*DialogId\s*=\s*(?P<name>\w+)\s*$", re.MULTILINE)
 
 

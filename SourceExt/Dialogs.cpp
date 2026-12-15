@@ -282,12 +282,6 @@ static void LoadDialogTextSection(const EngineMetadata& meta, ptr<DialogPack> pa
         throw DialogParseException("One of the lang section not found", pack_name);
     }
 
-    TextPack temp_msg {&meta.Hashes};
-
-    if (!temp_msg.LoadFromString(lang_buf, "Dialogs")) {
-        throw DialogParseException("Load MSG fail", pack_name);
-    }
-
     pack->Texts.emplace_back(lang_section_name, TextPack {&meta.Hashes});
     const size_t text_pack_index = pack->Texts.size() - 1;
 

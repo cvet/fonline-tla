@@ -45,7 +45,7 @@ DIALOG_ID_RE = re.compile(r"^\s*DialogId\s*=\s*(?P<name>\w+)\s*$", re.MULTILINE)
 RUNTIME_DIALOG_RE = re.compile(r"\bDialogId\s*=\s*Content::Dialog::(?P<name>\w+)")
 CONTENT_DIALOG_RE = re.compile(r"\bContent::Dialog::(?P<name>\w+)")
 QUEST_TEXT_RE = re.compile(
-    r"^\{CritterProperty::(?P<prop>\w+)\}\{(?P<key>[^}]*)\}\{(?P<value>[^}]*)\}", re.MULTILINE
+    r"^CritterProperty::(?P<prop>\w+)[ \t]+(?P<key>[^\s=]+)[ \t]*=[ \t]*\"(?P<value>.*)\"[ \t\r]*$", re.MULTILINE
 )
 # Identifier reference with ASCII-only boundaries: Cyrillic comment text around a
 # name is not a word boundary, but still counts as a source reference.

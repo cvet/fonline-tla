@@ -87,6 +87,9 @@ even when generation throws.
 | `Parameters` | S/C | 1 626 | `ModuleInit` registers property getters/setters | `Test_Parameters` |
 | `CritterActions` | S | 1 054 | called by `ChosenActions`; `ProcessAp` | `Test_CritterActions` |
 | `CritterState` | S | 260 | `ModuleInit`; alive/knockout/dead transitions | — |
+| `CritterLife` | S/C | 188 | `Critter.Condition` property, `IsAlive/IsKnockout/IsDead`, `SetCondition`, and `Find`-aware critter finders that replace the removed engine condition API | — |
+| `CritterActionCalls` | S/C | 100 | `ReceiveCritterAction` RemoteCall, `Game.OnCritterAction`; replaces engine `Critter.Action` | — |
+| `CritterDistTiers` | S | 223 | `VisionDist1-3` / `OnCritterAppearedDist1-3`; replaces engine `ShowCritterDist*` | — |
 | `NpcPlanes` | S | 1 461 | `ModuleInit`; `ProcessAi` on critter idle | `Test_NpcPlanes` |
 | `Animation` | C/M | 924 | `ModuleInit`; `ProcessTactics` | `Test_FalloutAnimation` (client QA) |
 | `FalloutAnimation` | S/C/M | 535 | `MapAnimation`; client/mapper `Resolve`, frame selection and splices | `Test_FalloutAnimation` (client QA) |

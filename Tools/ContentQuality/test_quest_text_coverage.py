@@ -9,7 +9,7 @@ QUEST_DECL_RE = re.compile(
     r"///@ Property Critter \w+ \w+ (?P<name>\w+) Mutable.*?Group = Quests(?!\w)"
 )
 QUEST_ENTRY_RE = re.compile(
-    r"^\{CritterProperty::(?P<prop>\w+)\}\{(?P<key>[^}]*)\}\{(?P<value>[^}]*)\}", re.MULTILINE
+    r"^CritterProperty::(?P<prop>\w+)[ \t]+(?P<key>[^\s=]+)[ \t]*=[ \t]*\"(?P<value>.*)\"[ \t\r]*$", re.MULTILINE
 )
 QUEST_LANGUAGES = ("russ", "engl")
 QUEST_METADATA_KEYS = ("QName", "QDesc")

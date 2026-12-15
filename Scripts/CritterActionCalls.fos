@@ -1,0 +1,100 @@
+// CritterActionCalls — доставка действий криттера (CritterAction) игроку-владельцу и наблюдателям.
+// Движок 2026.1.216 больше не рассылает действия сам: сервер вызывает клиентский RemoteCall для владельца и для
+// наблюдателей, клиент превращает его в событие Game.OnCritterAction. Перемещение предметов между слотами приходит
+// от движка событием OnCritterItemMoved и выдаётся обработчикам как действие MoveItem.
+// Сторона: SERVER (Action), CLIENT (приём). Связи: ClientMain::CritterAction, GameEnums (CritterAction).
+namespace CritterActionCalls
+{
+
+// Предмет действия уходит клиентам идентификатором и прототипом: клиент берёт видимый ему экземпляр.
+///@ RemoteCall Client ReceiveCritterAction(ident crId, CritterAction action, int32 actionData, ident itemId, hstring itemPid)
+
+#if SERVER
+
+// Предмет статичного объекта на гексе виден наблюдателям, пока он не скрыт; предмет инвентаря — из открытого слота.
+bool IsContextItemVisibleToObservers(AbstractItem? item)
+{
+    if (item == null) {
+        return false;
+    }
+
+    StaticItem? staticItem = cast<StaticItem?>(item);
+    if (staticItem != null) {
+        return !staticItem.Hidden;
+    }
+
+    Item? concreteItem = cast<Item?>(item);
+    return concreteItem != null && concreteItem.IsPublic();
+}
+
+// Показывает действие игроку криттера (с предметом, каким бы он ни был) и всем, кто видит криттера.
+void Action(Critter cr, CritterAction action, int actionData, AbstractItem? contextItem)
+{
+    // Идентификатор есть только у экземпляра; статичный предмет клиент берёт по прототипу.
+    Item? concreteItem = cast<Item?>(contextItem);
+    ident itemId = concreteItem != null ? concreteItem.Id : ZERO_IDENT;
+    hstring itemPid = contextItem != null ? contextItem.ProtoId : hstring();
+
+    cr.PlayerClientCall.ReceiveCritterAction(cr.Id, action, actionData, itemId, itemPid);
+
+    if (!IsContextItemVisibleToObservers(contextItem)) {
+        itemId = ZERO_IDENT;
+        itemPid = hstring();
+    }
+
+    cr.ObserversClientCall.ReceiveCritterAction(cr.Id, action, actionData, itemId, itemPid);
+}
+
+#endif
+
+#if CLIENT
+
+[[ClientRemoteCall]]
+void ReceiveCritterAction(ident crId, CritterAction action, int actionData, ident itemId, hstring itemPid)
+{
+    if (!HasCurMap) {
+        return;
+    }
+
+    Critter? cr = CurMap.GetCritter(crId);
+    if (cr == null) {
+        return;
+    }
+
+    // Предмет мог уже покинуть видимость клиента: тогда обработчики получают его прототип.
+    AbstractItem? item = null;
+    if (itemId != ZERO_IDENT) {
+        item = cr.GetItem(itemId);
+        if (item == null) {
+            item = CurMap.GetItem(itemId);
+        }
+    }
+    if (item == null && itemPid != hstring()) {
+        item = Game.GetProtoItem(itemPid);
+    }
+
+    Game.OnCritterAction.Fire(false, cr, action, actionData, item);
+    cr.RefreshView();
+}
+
+// Перемещение предмета между слотами обработчики действий получают как MoveItem; выброс показывает отдельное
+// действие DropItem с сервера, а локально выброс не анимируется.
+[[Event]]
+void OnCritterItemMoved(Critter cr, Item? item, CritterItemSlot fromSlot, CritterItemSlot toSlot, bool localCall)
+{
+    if (toSlot == CritterItemSlot::Outside || item == null) {
+        return;
+    }
+
+    Game.OnCritterAction.Fire(localCall, cr, CritterAction::MoveItem, int(fromSlot), item);
+}
+
+[[ModuleInit]]
+void InitCritterActionCalls()
+{
+    Game.OnCritterItemMoved.Subscribe(OnCritterItemMoved);
+}
+
+#endif
+
+}

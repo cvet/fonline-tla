@@ -10,6 +10,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BASELINE_PATH = Path(__file__).resolve().with_name("english_text_baseline.json")
 CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
 ENTRY_RE = re.compile(r"^\{([^}]*)\}\{([^}]*)\}\{(.*)\}$")
+FOTXT_ENTRY_RE = re.compile(r"^(?P<k1>[^\s=]+)(?:[ \t]+(?P<k2>[^\s=]+))?[ \t]*=[ \t]*\"(?P<text>.*)\"[ \t]*$")
+LINE_BREAK_RE = re.compile(r"(?<!\\)\\n")  # `\n` escape; `\\n` is a literal backslash and n
 SECTION_HEADER_RE = re.compile(r"^\[[^\[\]]+\]$")
 ENGLISH_SECTION_HEADER = "[Text engl]"
 BASELINE_MEMBERS = {"cyrillic_entries", "dialogs_without_english_block"}
@@ -19,6 +21,16 @@ def cyrillic_entry_identity(line: str) -> str | None:
     match = ENTRY_RE.fullmatch(line.rstrip(" \t"))
     if match is not None and CYRILLIC_RE.search(match.group(3)):
         return f"{{{match.group(1)}}}{{{match.group(2)}}}"
+    return None
+
+
+def cyrillic_fotxt_identity(line: str) -> str | None:
+    """Identity of a Cyrillic `Key1 [Key2] = "Text"` entry, kept in the baseline's `{Key1}{Key2}` form."""
+    match = FOTXT_ENTRY_RE.fullmatch(line.rstrip(" \t\r"))
+    # The identity baseline predates single-line entries: texts that were multi-line in the old
+    # brace syntax (now written with a `\n` line-break escape) were never scanned and stay outside the baseline.
+    if match is not None and LINE_BREAK_RE.search(match.group("text")) is None and CYRILLIC_RE.search(match.group("text")):
+        return f"{{{match.group('k1')}}}{{{match.group('k2') or ''}}}"
     return None
 
 
@@ -58,7 +70,7 @@ def collect_english_surface() -> tuple[dict[str, set[str]], set[str]]:
             # A .fotxt pack contains bare entries; only dialogs use language sections.
             has_english_section = True
             identities = {identity for line in text.splitlines()
-                          if (identity := cyrillic_entry_identity(line)) is not None}
+                          if (identity := cyrillic_fotxt_identity(line)) is not None}
         else:
             has_english_section, identities = scan_english_block(text)
         relative_path = path.relative_to(PROJECT_ROOT).as_posix()

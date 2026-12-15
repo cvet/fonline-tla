@@ -112,10 +112,12 @@ namespace Reputation
 Внутри `namespace` держим стабильный порядок — от «контракта» к деталям:
 
 1. **Метаданные** `///@ Setting / Enum / Property / Event / RemoteCall / RefType` — вверху.
-   Каждый `///@ RemoteCall Server` с аргументами несёт `MaxBytes` и `MaxCollectionSize` для массивов
-   и словарей; без них действует только общий потолок `ServerNetwork.MaxRemoteCallPayloadSize`
+   Лимиты `RemoteCall Server` задаются покомпонентно перед типом аргумента:
+   `[MaxBytes N] string name`, `[MaxCount N] type[] items`, `[MaxCount N, Item.MaxBytes M] any[] params`.
+   Каждый строковый, `any`-аргумент и коллекция серверного вызова обязаны нести ограничение; лимита
+   на весь вызов после `)` больше нет. Общий потолок — `ServerNetwork.MaxRemoteCallPayloadSize`
    (по умолчанию 1 MiB). Превышение лимита сервер отклоняет как недопустимые данные клиента, поэтому
-   лимит не может быть меньше самого длинного законного вызова.
+   лимит не может быть меньше самого длинного законного значения аргумента.
    Фиксированные аргументы дают точную сумму размеров на проводе: `bool`/`uint8`-перечисление — 1,
    `CritterProperty`/`GameProperty` — 2, `int32`/`uint32`/`mpos` — 4, `int64`/`ident`/`hstring` — 8.
    Строка и `any` — 4 байта длины плюс UTF-8 (до 4 байт на символ: `string.length()` считает символы),

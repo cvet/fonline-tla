@@ -1,0 +1,88 @@
+// Test_CritterDistTiers — регрессии зон наблюдения CritterDistTiers (замена ShowCritterDist1-3 движка).
+// Проверяет, что криттер, появившийся в поле зрения наблюдателя, попадает в группу зоны только в пределах её радиуса.
+namespace Test_CritterDistTiers
+{
+
+#if SERVER
+
+[[ModuleInit]]
+void InitTestCritterDistTiers()
+{
+    Game.OnTestingInit.Subscribe(OnTestingInit);
+}
+
+[[Event]]
+void OnTestingInit()
+{
+    Testing::RegisterTest("critter_dist_tiers", "appeared_within_radius_only", AppearedWithinRadiusOnly);
+}
+
+// Ищет проходимый гекс на заданном расстоянии от наблюдателя.
+bool FindHexAtDistance(Map map, Critter watcher, int minDist, int maxDist, mpos& result)
+{
+    for (int dx = -8; dx <= 8; dx++) {
+        for (int dy = -8; dy <= 8; dy++) {
+            mpos probe = mpos(watcher.Hex.x + dx, watcher.Hex.y + dy);
+            if (int(probe.x) < 1 || int(probe.y) < 1 || int(probe.x) >= map.Size.width - 1 || int(probe.y) >= map.Size.height - 1) {
+                continue;
+            }
+
+            int dist = Game.GetDistance(watcher.Hex, probe);
+            if (dist >= minDist && dist <= maxDist && map.IsHexMovable(probe)) {
+                result = probe;
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void AppearedWithinRadiusOnly(Testing::TestContext ctx)
+{
+    Critter? watcherOpt = Testing::SpawnTestNpcOnNewLocation(ctx, Content::Location::desert_12, Content::Critter::Brahmin);
+    if (watcherOpt == null) {
+        return;
+    }
+
+    Critter watcher = watcherOpt;
+    Map? mapOpt = watcher.GetMap();
+    if (mapOpt == null) {
+        Testing::Fail(ctx, "Наблюдатель должен стоять на карте");
+        return;
+    }
+
+    Map map = mapOpt;
+
+    mpos nearHex;
+    mpos farHex;
+    if (!Testing::Expect(ctx, FindHexAtDistance(map, watcher, 1, 2, nearHex), "Рядом с наблюдателем должен найтись гекс")) {
+        return;
+    }
+    if (!Testing::Expect(ctx, FindHexAtDistance(map, watcher, 5, 6, farHex), "В 5-6 гексах от наблюдателя должен найтись гекс")) {
+        return;
+    }
+
+    // Дальность обзора у только что созданного NPC нулевая: без неё движок никого не показывает наблюдателю.
+    watcher.LookDistance = 10;
+    CritterDistTiers::SetDist(watcher, 1, 2);
+    Testing::ExpectEq(ctx, watcher.VisionDist1, 2, "Радиус первой зоны задан");
+    Testing::Expect(ctx, watcher.VisionHooked, "Наблюдатель подписан на события видимости");
+
+    Critter? nearOpt = Testing::SpawnTestNpc(ctx, map, Content::Critter::Brahmin, nearHex);
+    Critter? farOpt = Testing::SpawnTestNpc(ctx, map, Content::Critter::Brahmin, farHex);
+    if (nearOpt == null || farOpt == null) {
+        Testing::Fail(ctx, "Соседи должны создаваться");
+        return;
+    }
+
+    Critter nearCr = nearOpt;
+    Critter farCr = farOpt;
+    Testing::Expect(ctx, watcher.VisionGroup1.find(nearCr.Id) >= 0, "Криттер в радиусе зоны попадает в группу");
+    Testing::Expect(ctx, watcher.VisionGroup1.find(farCr.Id) < 0, "Криттер за радиусом зоны в группу не попадает");
+    Testing::Pass(ctx);
+}
+
+#endif
+
+}

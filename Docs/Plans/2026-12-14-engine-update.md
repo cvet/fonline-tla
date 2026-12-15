@@ -93,3 +93,17 @@ tests, script harness `COMPLETE`, static gates, docs links.
 - `Tools/QuestInventory/*.tsv` were not regenerated.
 - Nothing is committed; Engine stays on `master` at `53810ecb71` and the gitlink is modified.
 - Long `\n` entries in `Game`/`Holo`/`Text` packs (137 per both languages) were wrapped with trailing ` \` at existing single spaces only; baked `Texts.*.fotxt-bin` are byte-identical before/after. `\n` boundaries without an adjacent space cannot become physical line breaks losslessly (the engine join inserts one space).
+
+## MCP verification (2026-12-15, Engine 53810ecb71)
+
+Static smoke and 119 `Tools/AiControlMcp` unit tests pass. Live (persistent server + windowed client,
+`AllowQaCommands` on both): `smoke_ai_control_mcp.py` PASS; `tla_mechanics_playtest.py --teleport-map arroyo`
+ok; quest runner PASS with `--require-exercised` for `cassidy_letter`, `arroyo_mynoc_oil`, `den_smitty_robot`,
+`klam_vaccination`; `tla_gui_screenshot_test.py` 7/7 verified on a fresh character (a level-up Perk window
+covered `Character` on a character that had just earned XP); `tla_context_gui_playtest.py` 3 passed, 6 skipped
+for missing prerequisites. A real fight on Arroyo exercised combat messages, player death and respawn without
+script exceptions. `Test_CritterDistTiers` (new) proves appeared events fire only inside the tier radius;
+a live probe showed `Mob::ShowPlayer` firing for a player critter through the tier. Rat attack behavior was
+not confirmed live (the QA teleport pocket has no path to the rats), and `Combat.russ.fotxt` has no key 1000-1109
+for the hit-location text of `CrTypeAlias` 0-10, so the player's own hit message lacks the body part (data gap,
+unchanged by this update). Script harness: 134 passed, 0 failed.

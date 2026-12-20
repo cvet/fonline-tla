@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
 import time
@@ -17,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from agent_transport import REQUESTED_SCOPES as AGENT_TOKEN_SCOPES
+from agent_transport import bridge_request as agent_bridge_request
 from ai_control_advisory import goal_has_xp_marker
 from ai_control_advisory import int_or_default
 from ai_control_advisory import result_limit
@@ -50,6 +51,8 @@ MCP_VERSION = "2025-11-25"
 SERVER_NAME = "last-frontier-ai-control"
 SERVER_VERSION = "0.1.0"
 SCHEMA_VERSION = 1
+# Label of the Agent.Tokens entry that launched clients get for the adapter token
+AGENT_TOKEN_LABEL = "tla"
 OPERATOR_GUIDE_URI = "tla://guide/operator"
 AGENT_EXAMPLES_URI = "tla://guide/agent-examples"
 OPERATOR_GUIDE_PROMPT = "tla_operator_guide"
@@ -1141,7 +1144,6 @@ class Bridge:
         self.port = port
         self.token = token
         self.timeout = timeout
-        self.next_id = 1
         self.events_cursor = 0
         self.endpoint_registry: dict[str, dict[str, Any]] = {}
         self.endpoint_cursors: dict[str, int] = {}
@@ -1155,38 +1157,8 @@ class Bridge:
         self.orchestrator = Orchestrator(workspace_root or DEFAULT_WORKSPACE_ROOT)
 
     def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        with socket.create_connection((self.host, self.port), timeout=self.timeout) as sock:
-            file = sock.makefile("rwb")
-
-            if self.token:
-                auth_response = self._send(file, "auth", {"token": self.token})
-                if auth_response.get("error"):
-                    return auth_response
-                if not auth_response.get("result", {}).get("authorized"):
-                    return {
-                        "jsonrpc": "2.0",
-                        "id": None,
-                        "error": {"code": -32001, "message": "Bridge authorization failed"},
-                    }
-
-            return self._send(file, method, params or {})
-
-    def _send(self, file: Any, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        request_id = self.next_id
-        self.next_id += 1
-        request = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-        file.write((json.dumps(request, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
-        file.flush()
-
-        line = file.readline()
-        if not line:
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "error": {"code": -32000, "message": "Bridge closed the connection"},
-            }
-
-        return json.loads(line.decode("utf-8"))
+        # One agent connection per bridge method; the transport keeps the former result shapes
+        return agent_bridge_request(self.host, self.port, self.token, self.timeout, method, params or {})
 
 
 def bridge_owner(bridge: Any) -> Any:
@@ -1475,28 +1447,32 @@ class Orchestrator:
 
         if enable_ai:
             ai_control = dict(arguments.get("aiControl") or {})
-            settings["AiControl.Enabled"] = True
-            settings["AiControl.Host"] = ai_control.get("host", arguments.get("aiControlHost", getattr(bridge, "host", "127.0.0.1")))
-            settings["AiControl.Port"] = int(ai_control.get("port", arguments.get("aiControlPort", getattr(bridge, "port", 43011))))
-            settings["AiControl.Token"] = ai_control.get("token", arguments.get("aiControlToken", getattr(bridge, "token", "")))
-            settings["AiControl.PortStride"] = int(ai_control.get("portStride", arguments.get("aiControlPortStride", 1)))
+            token = str(ai_control.get("token", arguments.get("aiControlToken", getattr(bridge, "token", ""))))
+            settings["Agent.Enabled"] = True
+            settings["Agent.Host"] = ai_control.get("host", arguments.get("aiControlHost", getattr(bridge, "host", "127.0.0.1")))
+            settings["Agent.Port"] = int(ai_control.get("port", arguments.get("aiControlPort", getattr(bridge, "port", 43011))))
+            settings["Agent.PortStride"] = int(ai_control.get("portStride", arguments.get("aiControlPortStride", 1)))
+            if token:
+                # The adapter keeps one shared secret; the host grants it every scope of the build cap
+                settings["Agent.Tokens"] = f"{AGENT_TOKEN_LABEL}:{','.join(AGENT_TOKEN_SCOPES)}:{token}"
 
         return settings
 
     def build_endpoints(self, bridge: Any, role: str, arguments: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, Any]]:
-        if not as_bool(settings.get("AiControl.Enabled")):
+        if not as_bool(settings.get("Agent.Enabled")):
             return []
 
-        host = str(settings.get("AiControl.Host", getattr(bridge, "host", "127.0.0.1")))
-        base_port = int(settings.get("AiControl.Port", getattr(bridge, "port", 43011)))
-        token = str(settings.get("AiControl.Token", getattr(bridge, "token", "")))
-        stride = max(int(settings.get("AiControl.PortStride", 1)), 1)
-        count = 1
+        host = str(settings.get("Agent.Host", getattr(bridge, "host", "127.0.0.1")))
+        base_port = int(settings.get("Agent.Port", getattr(bridge, "port", 43011)))
+        token = agent_token_secret(str(settings.get("Agent.Tokens", ""))) or str(getattr(bridge, "token", ""))
+        stride = max(int(settings.get("Agent.PortStride", 1)), 1)
 
         if role in ("server", "server_headless"):
+            # The server role carries no host in TLA builds; embedded client N listens on Agent.Port + N * Agent.PortStride
             count = max(int(settings.get("Server.AutoStartClientOnServer", arguments.get("clientCount", 1))), 0)
+            return [{"host": host, "port": base_port + (index + 1) * stride, "token": token, "clientIndex": index + 1} for index in range(count)]
 
-        return [{"host": host, "port": base_port + index * stride, "token": token, "clientIndex": index + 1} for index in range(count)]
+        return [{"host": host, "port": base_port, "token": token, "clientIndex": 1}]
 
     def wait_for_endpoints(self, endpoints: list[dict[str, Any]], timeout_ms: int, probe_interval: float) -> dict[str, Any]:
         deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
@@ -1515,6 +1491,16 @@ class Orchestrator:
                 return {"ready": False, "endpoints": ready}
 
             time.sleep(max(probe_interval, 0.05))
+
+
+def agent_token_secret(tokens: str) -> str:
+    """Secret of the adapter's own Agent.Tokens entry (label:scopes:secret); the secret may contain colons."""
+    prefix = f"{AGENT_TOKEN_LABEL}:"
+    for entry in tokens.split():
+        if entry.startswith(prefix):
+            parts = entry.split(":", 2)
+            return parts[2] if len(parts) == 3 else ""
+    return ""
 
 
 def binary_name_for_role(role: str) -> str:
@@ -4587,8 +4573,8 @@ def schema_payload(section: str) -> dict[str, Any]:
             "autoLoginName": "Shortcut for Auth.AutoLoginName.",
             "autoLoginPassword": "Shortcut for Auth.AutoLoginPassword.",
             "accounts": "Array of account strings or objects with name/password; passed as Auth.AutoLoginNames/Auth.AutoLoginPasswords.",
-            "aiControlPort": "Shortcut for AiControl.Port; embedded clients use this as the first port.",
-            "aiControlPortStride": "Shortcut for AiControl.PortStride.",
+            "aiControlPort": "Shortcut for Agent.Port; embedded client N listens on Agent.Port + N * Agent.PortStride.",
+            "aiControlPortStride": "Shortcut for Agent.PortStride.",
         },
         "launchOptions": "Use tla_launch_options or tla://launch/options for project-derived subconfigs, startup scenes, and base settings.",
     }
@@ -16723,11 +16709,11 @@ def launch_common_properties() -> dict[str, Any]:
         "autoLoginName": {"type": "string", "description": "Shortcut for Auth.AutoLoginName."},
         "autoLoginPassword": {"type": "string", "description": "Shortcut for Auth.AutoLoginPassword."},
         "accounts": launch_accounts_schema(),
-        "enableAiControl": {"type": "boolean", "description": "Set AiControl.Enabled and endpoint settings for launched clients."},
-        "aiControlHost": {"type": "string", "description": "Shortcut for AiControl.Host."},
-        "aiControlPort": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "Shortcut for AiControl.Port."},
-        "aiControlToken": {"type": "string", "description": "Shortcut for AiControl.Token."},
-        "aiControlPortStride": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "Shortcut for AiControl.PortStride."},
+        "enableAiControl": {"type": "boolean", "description": "Set Agent.Enabled and endpoint settings for launched clients."},
+        "aiControlHost": {"type": "string", "description": "Shortcut for Agent.Host."},
+        "aiControlPort": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "Shortcut for Agent.Port."},
+        "aiControlToken": {"type": "string", "description": "Shared secret; launched clients get the Agent.Tokens entry tla:<all scopes>:<secret>."},
+        "aiControlPortStride": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "Shortcut for Agent.PortStride."},
         "aiControl": {"type": "object", "description": "Optional object with host, port, token, and portStride."},
         "waitForBridge": {"type": "boolean", "description": "Probe launched AI bridge endpoints before returning."},
         "timeoutMs": {"type": "integer", "minimum": 0, "maximum": 120000},

@@ -1,0 +1,80 @@
+// Test_Json — тесты разбора JSON-библиотеки (Scripts/Json).
+// Закрепляют регрессию пустого вложенного объекта: раньше он не потреблял свою '}', и внешний объект
+// обрывался на ней, теряя следующие ключи (так выглядит Game.AgentGetCallInfo для вызова без аргументов).
+namespace Test_Json
+{
+
+#if SERVER
+
+[[ModuleInit]]
+void InitTestJson()
+{
+    Game.OnTestingInit.Subscribe(OnTestingInit);
+}
+
+[[Event]]
+void OnTestingInit()
+{
+    Testing::RegisterTest("json", "empty_nested_object_keeps_following_keys", EmptyNestedObjectKeepsFollowingKeys);
+    Testing::RegisterTest("json", "empty_nested_array_keeps_following_keys", EmptyNestedArrayKeepsFollowingKeys);
+    Testing::RegisterTest("json", "agent_call_info_shape", AgentCallInfoShape);
+}
+
+void EmptyNestedObjectKeepsFollowingKeys(Testing::TestContext ctx)
+{
+    Json::JSON root = Json::JSONParse("{\"a\":{},\"b\":\"x\",\"c\":{\"d\":{}},\"e\":7}");
+    if (!Testing::Expect(ctx, root.isObject(), "Корень должен разобраться как объект")) {
+        return;
+    }
+    if (!Testing::Expect(ctx, root["a"].isObject() && root["a"].length() == 0, "Пустой объект должен остаться пустым объектом")) {
+        return;
+    }
+
+    string b;
+    root["b"] >> b;
+    if (!Testing::ExpectStrEq(ctx, b, "x", "Ключ после пустого объекта должен сохраниться")) {
+        return;
+    }
+    if (!Testing::Expect(ctx, root["c"]["d"].isObject(), "Пустой объект во вложенном объекте должен разобраться")) {
+        return;
+    }
+
+    int e = 0;
+    root["e"] >> e;
+    Testing::ExpectEq(ctx, e, 7, "Ключ после вложенного пустого объекта должен сохраниться");
+}
+
+void EmptyNestedArrayKeepsFollowingKeys(Testing::TestContext ctx)
+{
+    Json::JSON root = Json::JSONParse("{\"a\":[],\"b\":[{}],\"c\":true}");
+    if (!Testing::Expect(ctx, root["a"].isArray() && root["a"].length() == 0, "Пустой массив должен остаться пустым массивом")) {
+        return;
+    }
+    if (!Testing::Expect(ctx, root["b"].isArray() && root["b"].length() == 1 && root["b"][0].isObject(), "Массив из пустого объекта должен разобраться")) {
+        return;
+    }
+
+    bool c = false;
+    root["c"] >> c;
+    Testing::Expect(ctx, c, "Ключ после массивов должен сохраниться");
+}
+
+void AgentCallInfoShape(Testing::TestContext ctx)
+{
+    Json::JSON info =
+        Json::JSONParse("{\"actor\":null,\"arguments\":{},\"dryRun\":false,\"operationId\":2,\"reason\":\"\",\"token\":\"\",\"tool\":\"tla.clear_actions\"}");
+
+    string tool;
+    info["tool"] >> tool;
+    if (!Testing::ExpectStrEq(ctx, tool, "tla.clear_actions", "Имя инструмента должно читаться после пустых аргументов")) {
+        return;
+    }
+
+    int operationId = 0;
+    info["operationId"] >> operationId;
+    Testing::ExpectEq(ctx, operationId, 2, "Номер операции должен читаться после пустых аргументов");
+}
+
+#endif
+
+}

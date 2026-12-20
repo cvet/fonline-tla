@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Capture and verify a repeatable screenshot matrix for parameterless TLA GUI screens.
 
-Run this against an already connected in-game client with AiControl.Enabled=True. Contextual screens
+Run this against an already connected in-game client with Agent.Enabled=True. Contextual screens
 such as Dialog, Barter, PickUp, Split, Aim, Radio, and elevators must be tested through their live flows.
 """
 

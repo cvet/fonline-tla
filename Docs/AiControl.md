@@ -1,13 +1,13 @@
 # AI Control Bridge (TLA)
 
 The AI control bridge lets an external tool (an MCP host / model) observe and control a real TLA
-client over a localhost TCP socket. One bridge connection controls one client.
+client through the Engine agent host on a localhost TCP socket. One client host serves one client.
 Ordinary actions use server-validated gameplay RPCs (cooldowns, visibility, range,
 ownership and dialog state). Explicitly gated `qa_*` commands can directly mutate
 server state for fixtures; enable them only for isolated tests and distinguish
 injected setup from ordinary player acceptance.
 
-The native bridge and script layer are maintained by TLA. The port originated in
+The script layer and the MCP tooling are maintained by TLA; the transport is the Engine agent host. The port originated in
 a sibling project; that origin does not prove continued byte identity or current
 runtime qualification. It covers observation, player-control commands, login and
 dialogs. Historical runs are separated below from current procedures. Higher-level features that depend on systems TLA does not yet expose
@@ -25,33 +25,45 @@ Two layers:
 
 - `Scripts/AiControl.fos` (CLIENT) builds structured observation snapshots, records client-side events,
   and executes semantic commands through normal player-control paths (`ChosenActions`, `CurPlayer.ServerCall`).
-- The Engine `AiControlListener` (native, compiled in by the CMake option `TLA_AI_CONTROL`, which sets
-  `FO_AI_CONTROL`) exposes a localhost TCP line protocol (one JSON object per line) through the
-  `Game.AiControl*` script API. The project has no native listener code. `TLA_AI_CONTROL` is `ON` by default
-  because every package in `CMakeLists.txt` is a development or test package; a release or store build
-  configures with `-DTLA_AI_CONTROL=OFF`, which leaves no listening-socket code in the binary and makes
-  `Game.AiControlStart` throw. Engine contract: `Engine/Docs/en/how-to/project/native-ai-bridge.md`.
+- The Engine agent host carries it: `fonline-agent/1`, JSON-RPC over loopback TCP with an `initialize`
+  handshake, scopes and an event journal. The project option `TLA_AI_CONTROL` sets
+  `FO_AGENT_INTERFACE_ROLES` to `Client Mapper`. It is `ON` by default because every package in
+  `CMakeLists.txt` is a development or test package; a release or store build configures with
+  `-DTLA_AI_CONTROL=OFF`, which leaves no agent transport in the binary and keeps `AgentAvailable` false.
+  With `Agent.Enabled` the script registers the resource `tla://observation`, pushes events under the topics
+  `tla.<type>` and serves each command as the tool `tla.<type>` ([agent transport](AiControlProtocol.md#agent-transport)).
+  The project has no native bridge code. Engine contract: `Engine/Docs/en/how-to/project/agent-host.md`.
 
-`Tools/AiControlMcp/ai_control_mcp.py` wraps that TCP protocol as a stdio MCP server for model hosts. The
-embedded-client index used for multi-client port spacing comes from `Game.GetEmbeddedClientIndex()`
-(`SourceExt/ClientExtension.cpp`).
+`Tools/AiControlMcp/ai_control_mcp.py` wraps the bridge as a stdio MCP server for model hosts. Its
+`agent_transport.py` speaks the agent protocol and keeps the bridge method names (`ping`, `status`,
+`observe`, `events`, `act`) and result shapes for the adapter and the runners. Observations report the
+embedded-client index from `Game.GetEmbeddedClientIndex()` (`SourceExt/ClientExtension.cpp`).
 
 Normal gameplay requests remain server-validated. QA mutation endpoints have
 their own explicit test-only authority and do not establish normal prerequisites.
 
 ## Configuration
 
-Declared in `Scripts/AiControl.fos` (`///@ Setting Client ...`) with defaults in `TLA.fomain`:
+The transport is configured by the Engine `Agent` group in `TLA.fomain`. TLA keeps the values of the
+former bridge settings; the other `Agent.*` keys keep the Engine defaults (see the agent host guide):
+
+| Setting | TLA value | Purpose |
+|---------|-----------|---------|
+| `Agent.Enabled` | `False` | Start the client agent host, and with it the bridge, when the client boots |
+| `Agent.Host` | `127.0.0.1` | Bind address; an address beyond loopback requires `Agent.Tokens` |
+| `Agent.Port` | `43011` | Port of a standalone client or the mapper; `0` picks a free port reported through `Agent.EndpointDir` |
+| `Agent.PortStride` | `1` | Embedded client N of a server listens on `Agent.Port + N * Agent.PortStride`, so the first one uses `43012` |
+| `Agent.Tokens` | empty | `label:scope,scope:secret` entries; empty admits loopback peers with every scope |
+| `Agent.MaxQueuedOperations` | `64` | Back-pressure limit for queued commands |
+| `Agent.MaxEvents` | `512` | Event journal size; bridge events, operation results and engine log entries share it |
+
+`qa_*` commands and `save_screenshot` are `develop` tools: the host audits each call into the log, and
+into `Agent.AuditFile` when one is set, before it runs.
+
+Declared in `Scripts/AiControl.fos` (`///@ Setting`) with defaults in `TLA.fomain`:
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
-| `AiControl.Enabled` | `False` | Start the client TCP bridge when the client boots (`Game.OnStart`) |
-| `AiControl.Host` | `127.0.0.1` | Bind address for the TCP listener |
-| `AiControl.Port` | `43011` | TCP port used by external adapters |
-| `AiControl.PortStride` | `1` | Port spacing for embedded multi-client launches: client index N binds `Port + (N-1)*PortStride` |
-| `AiControl.Token` | empty | Shared token required before non-auth bridge calls; mandatory for a non-loopback `AiControl.Host` (`Game.AiControlStart` throws without it) |
-| `AiControl.MaxQueuedCommands` | `64` | Back-pressure limit for queued commands |
-| `AiControl.MaxEvents` | `512` | Ring-buffer size for the client event history |
 | `AiControl.ObservationInterval` | `250` | Milliseconds between observation snapshots |
 | `AiControl.MaxObservedEntities` | `80` | Per-snapshot cap for visible critters / map items / inventory |
 | `AiControl.SkipRosterOnLogin` | `False` | Reserved (roster not ported in v1) |
@@ -59,11 +71,11 @@ Declared in `Scripts/AiControl.fos` (`///@ Setting Client ...`) with defaults in
 | `AiControl.CaptureRawInputEvents` | `False` | Reserved (raw input capture not ported in v1) |
 | `AiControl.AllowQaCommands` | `False` | Gate (Common, read on client+server) for the `qa_*` setup/fixture commands. Keep off outside test harnesses. |
 
-Keep the listener on loopback. It binds the local client as a remotely controllable process if exposed.
+Keep the host on loopback. It binds the local client as a remotely controllable process if exposed.
 
-## Native bridge protocol
+## Agent transport
 
-Moved to [Native bridge protocol](AiControlProtocol.md#native-bridge-protocol).
+Moved to [Agent transport](AiControlProtocol.md#agent-transport).
 
 ## Observation (schemaVersion 1)
 
@@ -91,10 +103,13 @@ Moved to [Environment queries](AiControlProtocol.md#environment-queries).
 project, renamed to the `tla_` / `TLA_AI_*` / `tla://` namespace). Supporting modules:
 `ai_control_runner.py` (stdio MCP client + command/observation/launch/log helpers), `ai_control_advisory.py`,
 `ai_control_guides.py`, `ai_control_launch.py` (launch manifest from `TLA.fomain` + `.vscode/tasks.json`),
-`ai_control_protocol.py`. `smoke_ai_control_mcp.py` is the smoke runner.
+`ai_control_protocol.py`, `agent_transport.py` (the agent protocol client shared with the runners).
+`smoke_ai_control_mcp.py` is the smoke runner.
 
-Environment variables: `TLA_AI_HOST` (`127.0.0.1`), `TLA_AI_PORT` (`43011`), `TLA_AI_TOKEN` (empty),
-`TLA_AI_TIMEOUT` (`3`), `TLA_WORKSPACE_ROOT` (adapter grandparent).
+Environment variables: `TLA_AI_HOST` (`127.0.0.1`), `TLA_AI_PORT` (`43011`), `TLA_AI_TOKEN` (empty; the secret
+of an `Agent.Tokens` entry), `TLA_AI_TIMEOUT` (`3`), `TLA_WORKSPACE_ROOT` (adapter grandparent). Launch tools set
+`Agent.Enabled`, `Agent.Host`, `Agent.Port` and `Agent.PortStride`, compute embedded client ports by the Engine
+rule above, and pass a token as the entry `tla:observe,control,develop,operate:<secret>`.
 
 Core MCP tools include `tla_ping`, `tla_status`, `tla_observe`, `tla_step`, `tla_sync`, `tla_events`,
 `tla_next_events`, `tla_act`, `tla_clear_actions`, the typed command tools (`tla_move_to_hex`, `tla_talk_to`,
@@ -202,7 +217,7 @@ desktop compositor, or a renderer diagnostic); it is Windows-only and is not the
 
 ## Running it locally
 
-Build once: `Build :: TLA_Client` (compiles the Engine listener when `TLA_AI_CONTROL` is `ON`) and `Bake Resources`.
+Build once: `Build :: TLA_Client` (compiles the Engine agent host when `TLA_AI_CONTROL` is `ON`) and `Bake Resources`.
 
 ### Recommended: persistent server + windowed client
 
@@ -214,33 +229,40 @@ cmake --build Build/Auto --config RelWithDebInfo --target TLA_ServerHeadless
 ./Binaries/Server-Windows-win64/TLA_ServerHeadless.exe --ApplySubConfig LocalTest    # wait for "Start server complete!"
 
 # 2) A client that hosts the bridge on 127.0.0.1:43011 (windowed; D3D11 works over RDP):
-./Binaries/Client-Windows-win64/TLA_Client.exe --ApplySubConfig LocalTest --AiControl.Enabled True
+./Binaries/Client-Windows-win64/TLA_Client.exe --ApplySubConfig LocalTest --Agent.Enabled True
 ```
 
 Then drive it: connect to the bridge, send `register` (a fresh character spawns and enters the game), and
 poll `observe` until `hasChosen` / `hasMap` are true. On the same persistent server (in-memory DB) a name
 can be registered once; use `login` to re-enter an existing character after a client relaunch.
 
+End the session through the ordinary close path: the Engine tool `app.quit` on the client's agent host
+shuts the client down and exits `0`; stop the headless server with Ctrl+C (or Ctrl+Break) in its console.
+
 ### One-shot headless (embedded client)
 
 ```bash
 ./Binaries/Server-Windows-win64/TLA_ServerHeadless.exe \
-    --ApplySubConfig LocalTest --AiControl.Enabled True --Server.AutoStartClientOnServer 1
+    --ApplySubConfig LocalTest --Agent.Enabled True --Server.AutoStartClientOnServer 1
 ```
 
-The embedded headless client boots, fires `Game.OnStart`, and starts the bridge. This mode is **one-shot**:
+The embedded headless client boots and registers the bridge on its agent host, which listens on
+`Agent.Port + 1` (`43012`): pass `--port 43012` (or `TLA_AI_PORT=43012`) to the tools. The server itself logs
+that its role carries no agent host and continues. This mode is **one-shot**:
 the headless app quits when its embedded client disconnects (e.g. a failed/finished login), so it is best
 for a single scripted run, not long iterative sessions. Use the persistent-server setup above for those.
 
 ## Validation
 
-1. `Build :: TLA_Client` — the client links with the Engine listener (rebuilds the generated script API after
+1. `Build :: TLA_Client` — the client links with the Engine agent host (rebuilds the generated script API after
    an Engine update or a new `///@ ExportMethod` / `///@ EngineHook`). For headless smoke also build `TLA_ServerHeadless`.
 2. `Compile AngelScript` (or `Bake Resources`) — `Scripts/AiControl.fos` sees the generated client exports.
 3. `python Tools/AiControlMcp/smoke_ai_control_mcp.py --static-only` — schema/tool/resource/prompt discovery.
 4. `python -m unittest Tools/AiControlMcp/test_ai_control_screenshot.py` — path confinement, raw TGA validation,
-   blank-like detection, event metadata, and typed command payload checks.
-5. Launch a client with `AiControl.Enabled = True` (above), then
+   blank-like detection, event metadata, and typed command payload checks;
+   `python -m unittest Tools/AiControlMcp/test_agent_transport.py` — the agent protocol translation against a
+   fake host and the launch endpoint rule.
+5. Launch a client with `Agent.Enabled = True` (above), then
    `python Tools/AiControlMcp/smoke_ai_control_mcp.py` — `tla_ping`, `tla_status`, `tla_observe`, the event
    cursor, and one harmless `tla_clear_actions` round-trip.
 6. With an in-game chosen critter, run `python Tools/AiControlMcp/tla_gui_screenshot_test.py` and inspect its

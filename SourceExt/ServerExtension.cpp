@@ -28,13 +28,12 @@ static auto GetServerExtData(ptr<const ServerEngine> server) -> const ServerExtD
     return *reinterpret_cast<const ServerExtData*>(server->UserData.get());
 }
 
+static auto CheckCritterVisibility(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Critter> target) -> CritterVisibilityMode;
+static auto CheckItemVisibility(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Item> item) -> bool;
+
 FO_BEGIN_NAMESPACE
 ///@ EngineHook
 FO_SCRIPT_API void ServerInitHook(ptr<ServerEngine> server);
-///@ EngineHook
-FO_SCRIPT_API CritterVisibilityMode CheckCritterVisibilityHook(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Critter> target);
-///@ EngineHook
-FO_SCRIPT_API bool CheckItemVisibilityHook(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Item> item);
 ///@ ExportMethod
 FO_SCRIPT_API nptr<DialogPack> Server_Game_GetDialogPack(ptr<ServerEngine> server, hstring packId);
 ///@ ExportMethod
@@ -53,6 +52,11 @@ void FO_NAMESPACE ServerInitHook(ptr<ServerEngine> server)
         const auto* ext_data_ptr = reinterpret_cast<const ServerExtData*>(ptr);
         delete ext_data_ptr;
     });
+
+    // Map views keep the engine default: every critter and item of the map is seen in full
+    const ptr<const ServerEngine> const_server {server};
+    server->Hooks.SetCritterVisibility("TLA", [const_server](ptr<const Map> map, ptr<const Critter> cr, ptr<const Critter> target) { return CheckCritterVisibility(const_server, map, cr, target); });
+    server->Hooks.SetItemVisibility("TLA", [const_server](ptr<const Map> map, ptr<const Critter> cr, ptr<const Item> item) { return CheckItemVisibility(const_server, map, cr, item); });
 
     if (IsTestingInProgress) {
         return;
@@ -81,7 +85,7 @@ void FO_NAMESPACE ServerInitHook(ptr<ServerEngine> server)
     ext_data.DialogMngr->LoadFromResources(server->Resources);
 }
 
-CritterVisibilityMode FO_NAMESPACE CheckCritterVisibilityHook(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Critter> target)
+static auto CheckCritterVisibility(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Critter> target) -> CritterVisibilityMode
 {
     if (IsTestingInProgress) {
         return GeometryHelper::GetDistance(cr->GetHex(), target->GetHex()) <= cr->GetLookDistance() ? CritterVisibilityMode::Full : CritterVisibilityMode::None;
@@ -108,7 +112,7 @@ CritterVisibilityMode FO_NAMESPACE CheckCritterVisibilityHook(ptr<const ServerEn
     return look_dist >= dist ? CritterVisibilityMode::Full : CritterVisibilityMode::None;
 }
 
-bool FO_NAMESPACE CheckItemVisibilityHook(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Item> item)
+static auto CheckItemVisibility(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Item> item) -> bool
 {
     ignore_unused(map);
 

@@ -490,14 +490,14 @@ class TypedCommandTests(unittest.TestCase):
         self.assertIn("!HasCurPlayer || !HasChosen", command_body)
         self.assertIn("Chosen.TransferType != TransferTypes::CritBarter", command_body)
         self.assertIn("ResumeDialogFromBarter(Chosen.TransferContainerId, Chosen.TransferSession)", command_body)
-        available_start = source.index("string AvailableActionsJson()")
-        self.assertIn('"barter_return_dialog"', source[available_start : available_start + 2200])
+        commands_start = source.index("const string[] CommandTypes = {")
+        self.assertIn('"barter_return_dialog"', source[commands_start : source.index("};", commands_start)])
 
 
 class BridgeContractSourceTests(unittest.TestCase):
     def test_receive_items_event_serializes_declared_context(self) -> None:
         source = (REPO_ROOT / "Scripts" / "AiControl.fos").read_text(encoding="utf-8")
-        event_start = source.index('StringMember("type", "receive_items")')
+        event_start = source.index('PushEvent("receive_items"')
         event_body = source[event_start : event_start + 300]
         self.assertIn('IntMember("context", int(contextParam))', event_body)
 
@@ -505,7 +505,9 @@ class BridgeContractSourceTests(unittest.TestCase):
         script_source = (REPO_ROOT / "Scripts" / "AiControl.fos").read_text(encoding="utf-8")
 
         self.assertFalse((REPO_ROOT / "SourceExt" / "ClientAiBridge.cpp").exists())
-        self.assertIn("stringArg, append, paramsJson)", script_source)
+        # The agent tool handler hands the whole validated arguments object to ExecuteCommand as paramsJson
+        self.assertIn("stringArg, append, argumentsJson, message)", script_source)
+        self.assertIn("bool append, string paramsJson, string& message)", script_source)
         self.assertIn('ReadParamsString(paramsJson, "sceneryProtoId")', script_source)
         self.assertIn("CurPlayer.ServerCall.UseSkill(skill, skillTargetCr, itemId, sceneryPid", script_source)
 

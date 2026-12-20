@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """TLA mechanics playtest runner over the AI control bridge.
 
-Self-contained, dependency-free. Connects directly to the client bridge TCP line protocol
-(see Docs/AiControl.md), registers/logs in a character, and runs a small reachability-aware
-mechanics sequence (observe -> probe reachable targets via environment_query -> move -> talk),
-then writes a JSON report.
+Dependency-free (standard library plus the sibling agent_transport module). Connects to the
+client agent host (fonline-agent/1, see Docs/AiControl.md), registers/logs in a character, and runs a
+small reachability-aware mechanics sequence (observe -> probe reachable targets via environment_query
+-> move -> talk), then writes a JSON report.
 
-Prereqs: a running server and a client with AiControl.Enabled=True, e.g.
+Prereqs: a running server and a client with Agent.Enabled=True, e.g.
   TLA_ServerHeadless.exe --ApplySubConfig LocalTest
-  TLA_Client.exe        --ApplySubConfig LocalTest --AiControl.Enabled True
+  TLA_Client.exe        --ApplySubConfig LocalTest --Agent.Enabled True
 
 Usage:
   python Tools/AiControlMcp/tla_mechanics_playtest.py --name TestBot1 [--register] [--report path.json]
@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import socket
 import sys
 import time
 from pathlib import Path
+
+from agent_transport import AgentConnection, AgentProtocolError, bridge_call
 
 
 class BridgeError(Exception):
@@ -29,44 +30,34 @@ class BridgeError(Exception):
 
 
 class Bridge:
-    """Newline-delimited JSON-RPC client for the Ai control native bridge."""
+    """Persistent agent connection that answers in the TLA bridge method shapes (agent_transport)."""
 
     def __init__(self, host: str, port: int, token: str = "", timeout: float = 8.0) -> None:
         self.host = host
         self.port = port
+        self.token = token
         self.timeout = timeout
-        self._buf = b""
-        self._sock = socket.create_connection((host, port), timeout=timeout)
-        self._sock.settimeout(timeout)
-        if token:
-            self.call("auth", {"token": token})
+        self._conn = self._connect()
         self._qid = 5000
 
+    def _connect(self) -> AgentConnection:
+        try:
+            return AgentConnection(self.host, self.port, self.token, self.timeout)
+        except AgentProtocolError as exc:
+            raise BridgeError(str(exc.response.get("error"))) from exc
+
     def call(self, method: str, params: dict | None = None) -> dict:
-        req = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
-        self._sock.sendall((json.dumps(req) + "\n").encode("utf-8"))
-        while b"\n" not in self._buf:
-            chunk = self._sock.recv(65536)
-            if not chunk:
-                raise BridgeError("connection closed")
-            self._buf += chunk
-        line, self._buf = self._buf.split(b"\n", 1)
-        msg = json.loads(line.decode("utf-8"))
+        msg = bridge_call(self._conn, method, params or {})
         if "error" in msg:
             raise BridgeError(str(msg["error"]))
         return msg.get("result", {})
 
     def reconnect(self) -> bool:
+        self._conn.close()
         try:
-            self._sock.close()
-        except OSError:
-            pass
-        try:
-            self._buf = b""
-            self._sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
-            self._sock.settimeout(self.timeout)
+            self._conn = self._connect()
             return True
-        except OSError:
+        except (BridgeError, OSError):
             return False
 
     def observe(self) -> dict:
@@ -104,10 +95,7 @@ class Bridge:
         return None
 
     def close(self) -> None:
-        try:
-            self._sock.close()
-        except OSError:
-            pass
+        self._conn.close()
 
 
 def wait_chosen(bridge: Bridge, timeout: float) -> dict | None:

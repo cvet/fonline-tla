@@ -2,26 +2,20 @@
 //
 // Скрипт строит структурированные наблюдения (observation), отдаёт события и исполняет
 // семантические команды через обычные пути управления игроком (ChosenActions / ServerCall),
-// поэтому сервер по-прежнему валидирует каждый итоговый запрос. Нативная часть моста
-// (Engine AiControlListener, сборка с FO_AI_CONTROL) поднимает локальный TCP-сокет и обменивается JSON-строками;
-// Python-адаптер из Tools/AiControlMcp оборачивает это в MCP. См. Docs/AiControl.md.
+// поэтому сервер по-прежнему валидирует каждый итоговый запрос. Транспорт — движковый агент-хост
+// (протокол fonline-agent/1, сборка с FO_AGENT_INTERFACE_ROLES, запуск по Agent.Enabled): наблюдение — ресурс
+// tla://observation, события — темы tla.<type>, каждая команда — инструмент tla.<type>. Python-адаптер из
+// Tools/AiControlMcp оборачивает это в MCP. См. Docs/AiControl.md.
 //
 // Это первая (foundation) версия порта из родственного проекта: покрыты observation, события и
 // базовые команды поверх реального API TLA. Системы, которых в TLA пока нет (roster, admin,
 // фракции, overwatch, глобальные интересы и т.п.), сознательно опущены и будут добавляться по мере
 // появления соответствующих систем.
-// Глобальное состояние хранит сессию клиентского моста, очередь событий и снимок наблюдения; это единый канал текущего клиента.
+// Глобальное состояние хранит готовность моста, расписание наблюдения и видимое клиенту состояние диалога; это единый канал текущего клиента.
 
 namespace AiControl
 {
 
-///@ Setting Client bool AiControl.Enabled
-///@ Setting Client string AiControl.Host
-///@ Setting Client int32 AiControl.Port
-///@ Setting Client int32 AiControl.PortStride
-///@ Setting Client string AiControl.Token
-///@ Setting Client int32 AiControl.MaxQueuedCommands
-///@ Setting Client int32 AiControl.MaxEvents
 ///@ Setting Client int32 AiControl.ObservationInterval
 ///@ Setting Client int32 AiControl.MaxObservedEntities
 ///@ Setting Client bool AiControl.SkipRosterOnLogin
@@ -59,16 +53,73 @@ const int TalkDiagnosticMissingDialog = 11;
 
 #if CLIENT
 
-const int DefaultPort = 43011;
-const int DefaultMaxQueuedCommands = 64;
-const int DefaultMaxEvents = 512;
 const int DefaultObservationInterval = 250;
 const int DefaultMaxObservedEntities = 80;
 
 // Спецзначение закрытия диалога (0xF2 означает переход в бартер).
 const int DialogAnswerClose = 0xF1;
 
-bool BridgeStarted = false;
+// Ресурс наблюдения, префиксы тем событий и инструментов команд агент-хоста.
+const string ObservationUri = "tla://observation";
+const string EventTopicPrefix = "tla.";
+const string CommandToolPrefix = "tla.";
+
+// Типы команд моста; каждый становится инструментом CommandToolPrefix + тип. Область видимости — GetCommandScope.
+const string[] CommandTypes = {"register",
+                               "login",
+                               "move_to_hex",
+                               "talk_to",
+                               "loot_critter",
+                               "attack_entity",
+                               "pick_item",
+                               "pick_hex",
+                               "use_item",
+                               "use_skill",
+                               "reload",
+                               "unload",
+                               "move_item",
+                               "drop_item",
+                               "operate_container",
+                               "toggle_sneak",
+                               "dialog_answer",
+                               "close_dialog",
+                               "ui_answer",
+                               "say",
+                               "clear_actions",
+                               "close_screen",
+                               "show_screen",
+                               "show_context_screen",
+                               "hide_screen",
+                               "save_screenshot",
+                               "set_resolution",
+                               "toggle_fullscreen",
+                               "set_mouse_pos",
+                               "mouse_click",
+                               "mouse_down",
+                               "mouse_up",
+                               "mouse_move",
+                               "key_press",
+                               "key_down",
+                               "key_up",
+                               "barter_transfer",
+                               "barter_offer",
+                               "barter_return_dialog",
+                               "craft",
+                               "environment_query",
+                               "qa_teleport_global",
+                               "qa_teleport_hex",
+                               "qa_teleport_map",
+                               "qa_set_prop",
+                               "qa_set_game_prop",
+                               "qa_give_item",
+                               "qa_get_prop",
+                               "qa_get_text",
+                               "qa_get_text_pack",
+                               "qa_format_tags",
+                               "qa_show_dialog_box"};
+
+// Мост готов после первой публикации наблюдения: до неё ресурс tla://observation не читается.
+bool BridgeReady = false;
 nanotime NextObservationTick = ZERO_NANOTIME;
 int ObservationBuildSeq = 0;
 
@@ -111,43 +162,42 @@ void InitAiControl()
     Game.OnConsoleMessage.Subscribe(OnConsoleMessage);
 }
 
+// Агент-хост создаётся до инициализации модулей и запускается после OnStart, поэтому инструменты и ресурс
+// регистрируются здесь. Без хоста (сборка без роли или Agent.Enabled выключен) мост не работает.
 [[Event]]
 void OnStart()
 {
-    if (!Settings.AiControl.Enabled) {
+    if (!AgentAvailable) {
         return;
     }
 
-    string host = Settings.AiControl.Host.isEmpty() ? "127.0.0.1" : Settings.AiControl.Host;
-    int basePort = Settings.AiControl.Port > 0 ? Settings.AiControl.Port : DefaultPort;
-    int maxQueuedCommands = Settings.AiControl.MaxQueuedCommands > 0 ? Settings.AiControl.MaxQueuedCommands : DefaultMaxQueuedCommands;
-    int maxEvents = Settings.AiControl.MaxEvents > 0 ? Settings.AiControl.MaxEvents : DefaultMaxEvents;
-    int clientIndex = Game.GetEmbeddedClientIndex();
+    Game.AgentRegisterResource(ObservationUri,
+                               Object({StringMember("name", "TLA observation"),
+                                       StringMember("description", "Latest structured client observation (schemaVersion 1)"),
+                                       StringMember("scope", "observe")}));
 
-    // Мультиклиент: первый встроенный клиент (index 1) — на базовом порту, последующие — со сдвигом
-    // PortStride, чтобы их мосты не конфликтовали.
-    int stride = Settings.AiControl.PortStride > 0 ? Settings.AiControl.PortStride : 1;
-    int port = basePort + (clientIndex > 1 ? (clientIndex - 1) * stride : 0);
-
-    // Старт бросает исключение, если слушатель не собран (FO_AI_CONTROL), порт занят или нет токена для не-loopback хоста.
-    Game.AiControlStart(host, port, Settings.AiControl.Token, maxQueuedCommands, maxEvents);
-    BridgeStarted = true;
-    PushEvent(Object({StringMember("type", "bridge_started"),
-                      BoolMember("success", BridgeStarted),
-                      StringMember("host", host),
-                      IntMember("port", port),
-                      IntMember("clientIndex", clientIndex)}));
+    string inputSchema = CommandInputSchema();
+    for (int i = 0; i < CommandTypes.length(); i++) {
+        string scope = GetCommandScope(CommandTypes[i]);
+        Game.AgentRegisterTool(CommandToolPrefix + CommandTypes[i],
+                               Object({StringMember("title", CommandTypes[i]),
+                                       StringMember("description", "TLA bridge command " + CommandTypes[i] + " (Docs/AiControlProtocol.md)"),
+                                       StringMember("group", "tla"),
+                                       RawMember("inputSchema", inputSchema),
+                                       StringMember("scope", scope),
+                                       BoolMember("readOnly", scope == "observe"),
+                                       BoolMember("idempotent", scope == "observe")}),
+                               OnCommandTool);
+    }
 }
 
 [[Event]]
 void OnFinish()
 {
-    if (BridgeStarted) {
-        PushEvent(Object({StringMember("type", "bridge_stopped")}));
+    // Хост освобождается после OnFinish, поэтому событие остановки ещё попадает в журнал
+    if (AgentAvailable) {
+        PushSimpleEvent("bridge_stopped");
     }
-
-    Game.AiControlStop();
-    BridgeStarted = false;
 }
 
 [[Event]]
@@ -185,23 +235,38 @@ void OnLoginSuccess()
 [[Event]]
 void OnInfoMessage(EngineInfoMessage infoMessage, string extraText)
 {
-    PushEvent(
-        Object({StringMember("type", "info_message"), StringMember("message", Game.EnumToString(infoMessage, true)), StringMember("extraText", extraText)}));
+    PushEvent("info_message", {StringMember("message", Game.EnumToString(infoMessage, true)), StringMember("extraText", extraText)});
 }
 
 [[Event]]
 void OnLoop()
 {
-    if (!Settings.AiControl.Enabled || !Game.AiControlIsRunning()) {
+    if (!AgentAvailable) {
         return;
     }
 
-    ProcessCommands();
-
     if (NextObservationTick == ZERO_NANOTIME || Game.FrameTime >= NextObservationTick) {
-        Game.AiControlSetObservation(BuildObservation());
+        Game.AgentPublishResource(ObservationUri, BuildObservation());
         NextObservationTick = Game.FrameTime + Time::Milliseconds(GetObservationInterval());
+
+        if (!BridgeReady) {
+            BridgeReady = true;
+            Game.AgentSetReady(true, "Observation published");
+            PushBridgeStarted();
+        }
     }
+}
+
+// Адрес берётся из статуса уже запущенного хоста: при Agent.Port = 0 порт выбирает система.
+void PushBridgeStarted()
+{
+    Json::JSON status = Json::JSONParse(Game.AgentGetStatus());
+    string host;
+    int port = 0;
+    status["host"] >> host;
+    status["port"] >> port;
+    PushEvent("bridge_started",
+              {BoolMember("success", true), StringMember("host", host), IntMember("port", port), IntMember("clientIndex", Game.GetEmbeddedClientIndex())});
 }
 
 [[Event]]
@@ -232,39 +297,39 @@ void OnMapUnload()
 [[Event]]
 void OnCritterIn(Critter cr)
 {
-    PushEvent(Object({StringMember("type", "critter_in"), RawMember("critter", CritterJson(cr))}));
+    PushEvent("critter_in", {RawMember("critter", CritterJson(cr))});
 }
 
 [[Event]]
 void OnCritterOut(Critter cr)
 {
-    PushEvent(Object({StringMember("type", "critter_out"), IdentMember("critterId", cr.Id)}));
+    PushEvent("critter_out", {IdentMember("critterId", cr.Id)});
 }
 
 [[Event]]
 void OnItemMapIn(Item item)
 {
     TrackMapItem(item.Id, true);
-    PushEvent(Object({StringMember("type", "item_map_in"), RawMember("item", MapItemJson(item))}));
+    PushEvent("item_map_in", {RawMember("item", MapItemJson(item))});
 }
 
 [[Event]]
 void OnItemMapOut(Item item)
 {
     TrackMapItem(item.Id, false);
-    PushEvent(Object({StringMember("type", "item_map_out"), IdentMember("itemId", item.Id)}));
+    PushEvent("item_map_out", {IdentMember("itemId", item.Id)});
 }
 
 [[Event]]
 void OnItemInvIn(Item item)
 {
-    PushEvent(Object({StringMember("type", "item_inv_in"), RawMember("item", InventoryItemJson(item))}));
+    PushEvent("item_inv_in", {RawMember("item", InventoryItemJson(item))});
 }
 
 [[Event]]
 void OnItemInvOut(Item item)
 {
-    PushEvent(Object({StringMember("type", "item_inv_out"), IdentMember("itemId", item.Id)}));
+    PushEvent("item_inv_out", {IdentMember("itemId", item.Id)});
 }
 
 [[Event]]
@@ -274,10 +339,7 @@ void OnReceiveItems(Item[] items, any contextParam)
     for (int i = 0; i < items.length(); i++) {
         entries.insertLast(InventoryItemJson(items[i]));
     }
-    PushEvent(Object({StringMember("type", "receive_items"),
-                      IntMember("count", int(items.length())),
-                      IntMember("context", int(contextParam)),
-                      RawMember("items", Array(entries))}));
+    PushEvent("receive_items", {IntMember("count", int(items.length())), IntMember("context", int(contextParam)), RawMember("items", Array(entries))});
 }
 
 [[Event]]
@@ -289,15 +351,11 @@ void OnScreenChange(bool show, GuiScreen screenNum, dict<string, any> params)
     }
 
     string uiPrompt = UiPromptJson(Gui::GetActiveScreen());
-    PushEvent(Object({StringMember("type", "screen_change"),
-                      BoolMember("show", show),
-                      StringMember("screen", Game.EnumToString(screenNum, true)),
-                      RawMember("uiPrompt", uiPrompt)}));
+    PushEvent("screen_change", {BoolMember("show", show), StringMember("screen", Game.EnumToString(screenNum, true)), RawMember("uiPrompt", uiPrompt)});
 
     if (screenNum == GuiScreen::DialogBox || screenNum == GuiScreen::Elevator) {
-        PushEvent(Object({StringMember("type", show ? "ui_prompt_opened" : "ui_prompt_closed"),
-                          StringMember("screen", Game.EnumToString(screenNum, true)),
-                          RawMember("uiPrompt", show ? uiPrompt : Object({BoolMember("active", false)}))}));
+        PushEvent(show ? "ui_prompt_opened" : "ui_prompt_closed",
+                  {StringMember("screen", Game.EnumToString(screenNum, true)), RawMember("uiPrompt", show ? uiPrompt : Object({BoolMember("active", false)}))});
     }
 }
 
@@ -310,10 +368,7 @@ void SetDialogState(hstring dialogId, ident talkerId, string text, string answer
     DialogText = text;
     DialogAnswers = answersOneLine.isEmpty() ? array<string>() : answersOneLine.split("\n");
 
-    PushEvent(Object({StringMember("type", "dialog_updated"),
-                      StringMember("dialogId", string(dialogId)),
-                      IdentMember("talkerId", talkerId),
-                      RawMember("dialog", DialogJson())}));
+    PushEvent("dialog_updated", {StringMember("dialogId", string(dialogId)), IdentMember("talkerId", talkerId), RawMember("dialog", DialogJson())});
 }
 
 // Вызывается из Dialogs.fos::ReceiveDialogContext при закрытии диалога.
@@ -336,10 +391,7 @@ void ClearDialogState()
 [[ClientRemoteCall]]
 void AiControlReceiveQaProp(CritterProperty prop, int value, int requestId)
 {
-    PushEvent(Object({StringMember("type", "qa_prop_value"),
-                      StringMember("prop", Game.EnumToString(prop, true)),
-                      IntMember("value", value),
-                      IntMember("requestId", requestId)}));
+    PushEvent("qa_prop_value", {StringMember("prop", Game.EnumToString(prop, true)), IntMember("value", value), IntMember("requestId", requestId)});
 }
 
 // Подтверждение qa_set_prop приходит только после явного скриптового critter-cover и успешной записи.
@@ -347,10 +399,7 @@ void AiControlReceiveQaProp(CritterProperty prop, int value, int requestId)
 [[ClientRemoteCall]]
 void AiControlReceiveQaPropSet(CritterProperty prop, int value, int requestId)
 {
-    PushEvent(Object({StringMember("type", "qa_prop_set"),
-                      StringMember("prop", Game.EnumToString(prop, true)),
-                      IntMember("value", value),
-                      IntMember("requestId", requestId)}));
+    PushEvent("qa_prop_set", {StringMember("prop", Game.EnumToString(prop, true)), IntMember("value", value), IntMember("requestId", requestId)});
 }
 
 // Диагностика приходит из обычного StartDialog и только наблюдает его серверные проверки. Она не
@@ -359,18 +408,18 @@ void AiControlReceiveQaPropSet(CritterProperty prop, int value, int requestId)
 void AiControlReceiveTalkDiagnostic(ident npcId, int status, bool playerAlive, bool npcAlive, bool npcControlled, bool npcNoTalk, bool sameMap, int distance,
                                     int talkDistance, bool playerSeesNpc, bool npcSeesPlayer)
 {
-    PushEvent(Object({StringMember("type", "talk_diagnostic"),
-                      IdentMember("npcId", npcId),
-                      StringMember("status", TalkDiagnosticStatus(status)),
-                      BoolMember("playerAlive", playerAlive),
-                      BoolMember("npcAlive", npcAlive),
-                      BoolMember("npcControlled", npcControlled),
-                      BoolMember("npcNoTalk", npcNoTalk),
-                      BoolMember("sameMap", sameMap),
-                      IntMember("distance", distance),
-                      IntMember("talkDistance", talkDistance),
-                      BoolMember("playerSeesNpc", playerSeesNpc),
-                      BoolMember("npcSeesPlayer", npcSeesPlayer)}));
+    PushEvent("talk_diagnostic",
+              {IdentMember("npcId", npcId),
+               StringMember("status", TalkDiagnosticStatus(status)),
+               BoolMember("playerAlive", playerAlive),
+               BoolMember("npcAlive", npcAlive),
+               BoolMember("npcControlled", npcControlled),
+               BoolMember("npcNoTalk", npcNoTalk),
+               BoolMember("sameMap", sameMap),
+               IntMember("distance", distance),
+               IntMember("talkDistance", talkDistance),
+               BoolMember("playerSeesNpc", playerSeesNpc),
+               BoolMember("npcSeesPlayer", npcSeesPlayer)});
 }
 
 string TalkDiagnosticStatus(int status)
@@ -417,7 +466,7 @@ string TalkDiagnosticStatus(int status)
 [[Event]]
 void OnConsoleMessage(string text)
 {
-    PushEvent(Object({StringMember("type", "console_message"), StringMember("text", text)}));
+    PushEvent("console_message", {StringMember("text", text)});
 }
 
 // --- Учёт видимых предметов карты ------------------------------------------------------------
@@ -440,31 +489,126 @@ void TrackMapItem(ident itemId, bool present)
 
 // --- Исполнение команд -----------------------------------------------------------------------
 
-void ProcessCommands()
+// QA-команды выходят за возможности игрока (develop: вызов аудируется), как и запись снимка экрана в файл;
+// запрос окружения только читает карту (observe); остальные команды — действия игрока (control).
+string GetCommandScope(string type)
 {
-    for (int i = 0; i < 16; i++) {
-        uint commandSeq = 0;
-        string type;
-        ident targetId = ZERO_IDENT;
-        ident itemId = ZERO_IDENT;
-        ident auxId = ZERO_IDENT;
-        int hexX = 0;
-        int hexY = 0;
-        int screenX = 0;
-        int screenY = 0;
-        int intArg = 0;
-        string stringArg;
-        bool append = false;
-        string paramsJson;
-
-        if (!Game.AiControlPullCommand(commandSeq, type, targetId, itemId, auxId, hexX, hexY, screenX, screenY, intArg, stringArg, append, paramsJson)) {
-            return;
-        }
-
-        string message;
-        bool success = ExecuteCommand(type, targetId, itemId, auxId, hexX, hexY, screenX, screenY, intArg, stringArg, append, paramsJson, message);
-        Game.AiControlCompleteCommand(commandSeq, success, message);
+    if ((type.length() > 3 && type.substr(0, 3) == "qa_") || type == "save_screenshot") {
+        return "develop";
     }
+    if (type == "environment_query") {
+        return "observe";
+    }
+    return "control";
+}
+
+// Схема аргументов общая для всех команд: прежние слоты; поля проекта сверх слотов (sceneryProtoId) разрешены.
+// Идентификаторы — целые JSON-числа или десятичные строки (адаптер передаёт строки, чтобы не терять 64 бита).
+string CommandInputSchema()
+{
+    string identSchema = Object({RawMember("type", "[\"integer\",\"string\"]")});
+    string intSchema = Object({StringMember("type", "integer"), RawMember("minimum", "-2147483648"), RawMember("maximum", "2147483647")});
+    string properties = Object({RawMember("targetId", identSchema),
+                                RawMember("itemId", identSchema),
+                                RawMember("auxId", identSchema),
+                                RawMember("x", intSchema),
+                                RawMember("y", intSchema),
+                                RawMember("screenX", intSchema),
+                                RawMember("screenY", intSchema),
+                                RawMember("intArg", intSchema),
+                                RawMember("stringArg", Object({StringMember("type", "string")})),
+                                RawMember("append", Object({StringMember("type", "boolean")}))});
+    return Object({StringMember("type", "object"), RawMember("properties", properties)});
+}
+
+// Общий обработчик инструментов-команд: тип — имя вызванного инструмента без префикса, аргументы — прежние слоты.
+// Типы слотов уже проверены схемой хоста; отсутствующий слот читается как ноль, пустая строка или false.
+void OnCommandTool(uint64 operationId, string argumentsJson)
+{
+    Json::JSON callInfo = Json::JSONParse(Game.AgentGetCallInfo(operationId));
+    string toolName;
+    callInfo["tool"] >> toolName;
+    string type = toolName.substr(CommandToolPrefix.length());
+
+    Json::JSON args = Json::JSONParse(argumentsJson);
+    ident targetId = ZERO_IDENT;
+    ident itemId = ZERO_IDENT;
+    ident auxId = ZERO_IDENT;
+    int hexX = ReadIntArg(args, "x");
+    int hexY = ReadIntArg(args, "y");
+    int screenX = ReadIntArg(args, "screenX");
+    int screenY = ReadIntArg(args, "screenY");
+    int intArg = ReadIntArg(args, "intArg");
+    string stringArg = ReadStringArg(args, "stringArg");
+    bool append = ReadBoolArg(args, "append");
+
+    string message;
+    bool success = false;
+    if (!ReadIdentArg(args, "targetId", targetId) || !ReadIdentArg(args, "itemId", itemId) || !ReadIdentArg(args, "auxId", auxId)) {
+        message = "invalid_identifier";
+    }
+    else {
+        success = ExecuteCommand(type, targetId, itemId, auxId, hexX, hexY, screenX, screenY, intArg, stringArg, append, argumentsJson, message);
+    }
+
+    // command_completed раньше порождал движковый слушатель; адаптер ждёт его по commandSeq, равному id операции
+    PushEvent("command_completed",
+              {RawMember("commandSeq", "" + operationId), StringMember("commandType", type), BoolMember("success", success), StringMember("message", message)});
+    if (success) {
+        Game.AgentCompleteOperation(operationId, Object({StringMember("message", message)}));
+    }
+    else {
+        Game.AgentFailOperation(operationId, message.isEmpty() ? "command_failed" : message);
+    }
+}
+
+bool ReadIdentArg(Json::JSON args, string name, ident& value)
+{
+    if (!args.hasProperty(name)) {
+        return true;
+    }
+
+    int64 rawValue = 0;
+    Json::JSON arg = args[name];
+    if (arg.isString()) {
+        string text;
+        arg >> text;
+        if (!text.tryToInt64(rawValue)) {
+            return false;
+        }
+    }
+    else {
+        arg >> rawValue;
+    }
+    value.value = rawValue;
+    return true;
+}
+
+int ReadIntArg(Json::JSON args, string name)
+{
+    int value = 0;
+    if (args.hasProperty(name)) {
+        args[name] >> value;
+    }
+    return value;
+}
+
+string ReadStringArg(Json::JSON args, string name)
+{
+    string value;
+    if (args.hasProperty(name)) {
+        args[name] >> value;
+    }
+    return value;
+}
+
+bool ReadBoolArg(Json::JSON args, string name)
+{
+    bool value = false;
+    if (args.hasProperty(name)) {
+        args[name] >> value;
+    }
+    return value;
 }
 
 // Поле команды вне стандартных слотов протокола лежит только в paramsJson; отсутствующее или не строковое поле читается как пустое.
@@ -1442,12 +1586,12 @@ bool ResolveEnvironmentFromHex(int fromX, int fromY, mpos& fromHex, string& erro
 
 void PushEnvironmentQueryResult(int queryId, string query, bool success, string message, string resultJson)
 {
-    PushEvent(Object({StringMember("type", "environment_query_result"),
-                      IntMember("queryId", queryId),
-                      StringMember("query", query),
-                      BoolMember("success", success),
-                      StringMember("message", message),
-                      RawMember("result", resultJson)}));
+    PushEvent("environment_query_result",
+              {IntMember("queryId", queryId),
+               StringMember("query", query),
+               BoolMember("success", success),
+               StringMember("message", message),
+               RawMember("result", resultJson)});
 }
 
 string EnvironmentPathQueryJson(mpos fromHex, mpos toHex, string queryOptions)
@@ -2003,62 +2147,10 @@ string DialogJson()
 string AvailableActionsJson()
 {
     // Минимальная сводка действий: подсказки строятся адаптером из critters/mapItems/dialog,
-    // здесь же отдаём список поддерживаемых типов команд.
-    string[] commands = {"register",
-                         "login",
-                         "move_to_hex",
-                         "talk_to",
-                         "loot_critter",
-                         "attack_entity",
-                         "pick_item",
-                         "pick_hex",
-                         "use_item",
-                         "use_skill",
-                         "reload",
-                         "unload",
-                         "move_item",
-                         "drop_item",
-                         "operate_container",
-                         "toggle_sneak",
-                         "dialog_answer",
-                         "close_dialog",
-                         "ui_answer",
-                         "say",
-                         "clear_actions",
-                         "close_screen",
-                         "show_screen",
-                         "show_context_screen",
-                         "hide_screen",
-                         "save_screenshot",
-                         "set_resolution",
-                         "toggle_fullscreen",
-                         "set_mouse_pos",
-                         "mouse_click",
-                         "mouse_down",
-                         "mouse_up",
-                         "mouse_move",
-                         "key_press",
-                         "key_down",
-                         "key_up",
-                         "barter_transfer",
-                         "barter_offer",
-                         "barter_return_dialog",
-                         "craft",
-                         "environment_query",
-                         "qa_teleport_global",
-                         "qa_teleport_hex",
-                         "qa_teleport_map",
-                         "qa_set_prop",
-                         "qa_set_game_prop",
-                         "qa_give_item",
-                         "qa_get_prop",
-                         "qa_get_text",
-                         "qa_get_text_pack",
-                         "qa_format_tags",
-                         "qa_show_dialog_box"};
+    // здесь же отдаём список поддерживаемых типов команд — тех же, что зарегистрированы инструментами.
     string[] entries = {};
-    for (int i = 0; i < commands.length(); i++) {
-        entries.insertLast(StringValue(commands[i]));
+    for (int i = 0; i < CommandTypes.length(); i++) {
+        entries.insertLast(StringValue(CommandTypes[i]));
     }
     return Object({RawMember("commands", Array(entries))});
 }
@@ -2079,14 +2171,18 @@ int GetMaxObservedEntities()
 
 void PushSimpleEvent(string type)
 {
-    PushEvent(Object({StringMember("type", type)}));
+    PushEvent(type, array<string>());
 }
 
-void PushEvent(string eventJson)
+// Событие уходит в журнал хоста с темой tla.<type>; данные — прежний объект события с полем type.
+void PushEvent(string type, string[] members)
 {
-    if (Settings.AiControl.Enabled && Game.AiControlIsRunning()) {
-        Game.AiControlPushEvent(eventJson);
+    if (!AgentAvailable) {
+        return;
     }
+
+    members.insertFirst(StringMember("type", type));
+    Game.AgentPushEvent(EventTopicPrefix + type, Object(members));
 }
 
 // --- JSON-хелперы ---------------------------------------------------------------------------

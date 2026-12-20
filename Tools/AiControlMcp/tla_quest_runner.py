@@ -6,10 +6,10 @@ quest giver's map, navigate the (now readable) dialog to accept, then teleport t
 map and navigate to hand it in, asserting the quest property advances at each stage. Quest specs are
 data-driven (see QUESTS); the Cassidy letter cycle (Arroyo → Vault City) is the reference flow.
 
-Prereqs: a running server + client with AiControl.Enabled=True AND AiControl.AllowQaCommands=True
+Prereqs: a running server + client with Agent.Enabled=True AND AiControl.AllowQaCommands=True
 (qa_teleport_* is used to reach content and position next to NPCs), e.g.
   TLA_ServerHeadless.exe --ApplySubConfig LocalTest --AiControl.AllowQaCommands True
-  TLA_Client.exe        --ApplySubConfig LocalTest --AiControl.Enabled True --AiControl.AllowQaCommands True
+  TLA_Client.exe        --ApplySubConfig LocalTest --Agent.Enabled True --AiControl.AllowQaCommands True
 
 Usage:
   python Tools/AiControlMcp/tla_quest_runner.py --quest cassidy_letter [--report run.json]
@@ -25,10 +25,11 @@ import argparse
 from collections import deque
 import json
 import re
-import socket
 import sys
 import time
 from pathlib import Path
+
+from agent_transport import AgentConnection, AgentProtocolError, bridge_call
 
 # Per-quest specs. A "stage" navigates one NPC's dialog until the quest property reaches target_value.
 #   map        : location/map proto for qa_teleport_map
@@ -269,24 +270,18 @@ class TraceRootChanged(BridgeError):
 
 
 class Bridge:
+    """Persistent agent connection that answers in the TLA bridge method shapes (agent_transport)."""
+
     def __init__(self, host, port, token="", timeout=10.0):
         self.host, self.port, self.timeout = host, port, timeout
-        self._buf = b""
         self._qa_request_id = int(time.monotonic_ns() % 2147483646) + 1
-        self._sock = socket.create_connection((host, port), timeout=timeout)
-        self._sock.settimeout(timeout)
-        if token:
-            self.call("auth", {"token": token})
+        try:
+            self._conn = AgentConnection(host, port, token, timeout)
+        except AgentProtocolError as exc:
+            raise BridgeError(str(exc.response.get("error"))) from exc
 
     def call(self, method, params=None):
-        self._sock.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}) + "\n").encode("utf-8"))
-        while b"\n" not in self._buf:
-            chunk = self._sock.recv(65536)
-            if not chunk:
-                raise BridgeError("connection closed")
-            self._buf += chunk
-        line, self._buf = self._buf.split(b"\n", 1)
-        msg = json.loads(line.decode("utf-8"))
+        msg = bridge_call(self._conn, method, params or {})
         if "error" in msg:
             raise BridgeError(str(msg["error"]))
         return msg.get("result", {})
@@ -313,10 +308,7 @@ class Bridge:
         return request_id
 
     def close(self):
-        try:
-            self._sock.close()
-        except OSError:
-            pass
+        self._conn.close()
 
 
 def quest_value(obs, name):

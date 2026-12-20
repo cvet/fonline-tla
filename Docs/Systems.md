@@ -154,7 +154,8 @@ kit bonuses, consumption, healing and cooldowns.
 | `Stdlib` | S | 404 | string and array helpers | `Test_Stdlib` |
 | `Messaging` / `MsgStr` | S/C | 450 / 1 176 | player-facing text and text-pack keys | — |
 | `Testing` | S | 298 | the script harness; `Testing.Enabled` turns it on | — |
-| `AiControl` | S/C | 2 307 | the automation bridge; see [AiControl.md](AiControl.md) | — |
+| `Json` / `JsonTokenizer` / `JsonMisc` | S/C/M | 1 355 / 378 / 123 | JSON values, parser and serializer (resource configs, agent tool arguments) | `Test_Json` |
+| `AiControl` | S/C | 2 477 | the automation bridge over the Engine agent host; see [AiControl.md](AiControl.md) | — |
 | `MapperMain` | M | 1 824 | `ModuleInit`; editor tabs and tools | — |
 
 ## Where the content lives

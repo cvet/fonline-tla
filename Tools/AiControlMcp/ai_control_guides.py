@@ -50,7 +50,7 @@ Important rules:
 - Commands are normal client actions and still pass through server validation.
 - `tla_next_events` stores a cursor per endpoint inside this MCP adapter process. Use `reset = true` only when you intentionally want to reread from the beginning of the retained event buffer. Use `seekLatest = true` when you want to skip retained events and start tailing new ones.
 - Launch recipes are thin helpers over `tla_launch`: they fill `subConfig`, `clientCount`, and `settings.Scene.Startup`, then use the same process launcher.
-- `tla_launch` passes normal engine command-line settings. For embedded clients, `AiControl.Port` is the first client port and `AiControl.PortStride` spaces subsequent clients.
+- `tla_launch` passes normal engine command-line settings. A standalone client listens on `Agent.Port`; embedded client N of a server listens on `Agent.Port + N * Agent.PortStride`.
 """
 
 

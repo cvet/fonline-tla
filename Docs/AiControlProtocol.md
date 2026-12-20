@@ -2,48 +2,67 @@
 
 Detailed TLA bridge reference. Start at [AiControl](AiControl.md) for configuration,
 launch, MCP tools, screenshots and acceptance. The implementation owners are
-the Engine `AiControlListener` (transport) and `Scripts/AiControl.fos` (observation and commands); check current dispatch
+the Engine agent host (transport), `Scripts/AiControl.fos` (observation and commands) and
+`Tools/AiControlMcp/agent_transport.py` (client side); check current dispatch
 and observation code before extending this table. Privileged QA commands require
 `AiControl.AllowQaCommands=True` on the relevant sides and are test setup, not
 ordinary player acceptance.
 
-Routes: [wire protocol](#native-bridge-protocol), [observation](#observation-schemaversion-1),
+Routes: [agent transport](#agent-transport), [observation](#observation-schemaversion-1),
 [events](#events), [commands](#commands), [QA setup](#qa-setup-commands-test-only),
 [environment queries](#environment-queries).
 
-## Native bridge protocol
+## Agent transport
 
-The Engine `AiControlListener` listens for newline-delimited JSON-RPC-like messages. Request shape:
+The bridge runs on the Engine agent host of the client: `fonline-agent/1`, one JSON-RPC 2.0
+object per line over loopback TCP, `initialize` first on every connection (wire contract:
+`Engine/Docs/en/how-to/agent-protocol.md`, generated reference
+`Engine/Docs/en/reference/agent-protocol/`). `Scripts/AiControl.fos` registers its surface when
+the host exists (`AgentAvailable`, that is a build with the `Client` role and `Agent.Enabled`):
 
-```json
-{"jsonrpc":"2.0","id":1,"method":"observe","params":{}}
-```
+| Bridge part | Agent host surface |
+|-------------|--------------------|
+| Observation | Resource `tla://observation` (scope `observe`), republished every `AiControl.ObservationInterval` ms. The first publication sets the host ready (`Observation published`). |
+| Events | Topic `tla.<type>`; the data is the event object with its `type` field, as listed under [Events](#events). |
+| Commands | One tool per command type, `tla.<type>` (group `tla`). `qa_*` and `save_screenshot` are `develop` tools, which the host audits before they run; `environment_query` is a read-only `observe` tool; every other command is a `control` tool. |
+| Completion | The handler pushes `tla.command_completed` with `commandSeq` (the operation id), `commandType`, `success` and `message`, then completes the operation with `{"message": ...}` or fails it with the message. |
 
-| Method | Params | Result |
-|--------|--------|--------|
-| `auth` | `{ "token": "..." }` | `{ "authorized": true/false }` |
-| `ping` | `{}` | `{ "ok": true }` |
-| `status` | `{}` | Queue sizes, host/port, observation sequence, last native error |
-| `observe` | `{}` | Latest structured observation snapshot |
-| `events` | `{ "afterSeq": 0, "limit": 100 }` | Client events after a sequence number |
-| `act` | command object | Enqueues a command for the next client loop |
+All command tools share one input schema: the slots `targetId`, `itemId`, `auxId` (JSON
+integer or decimal string), `x`, `y`, `screenX`, `screenY`, `intArg` (32-bit integers),
+`stringArg` (string) and `append` (boolean). The host rejects a wrongly typed slot with
+`-32602` before the script runs; an identifier string that is not a decimal number fails the
+command with `invalid_identifier`. Project fields outside the slots (`sceneryProtoId` for
+`use_skill`) are allowed and arrive in the arguments object that `ExecuteCommand` reads as
+`paramsJson`. A missing slot reads as zero, an empty string or `false`. An unknown tool name
+fails at the host with `-32004`.
 
-The bridge serves one connection at a time; the next adapter is accepted once the current one
-closes. Response writes stay non-blocking, handle partial output, and have a fixed five-second
-deadline for the whole response. A stalled reader is disconnected on timeout; shutdown cancels
-pending output through the stop flag without waiting for the reader. A connection that fails
-(including a response timeout) is closed and reported as `lastError` in `status`, and the bridge
-keeps listening. A request whose handling throws is answered with error `-32603` instead. Listener
-setup failures stop the bridge.
+`agent_transport.py` gives the TLA tools the former bridge methods on top of this surface. It
+opens a connection, sends `initialize` with every scope (and the token secret when one is
+configured) and translates:
 
-If `AiControl.Token` is non-empty, call `auth` first on every connection. The MCP adapter does this
-automatically when `TLA_AI_TOKEN` / `--token` is supplied.
+| Bridge method | Agent requests | Result |
+|---------------|----------------|--------|
+| `ping` | `ping` | `{ "ok": true }` |
+| `status` | `status`, `resources/list` | `running`, `ready`, `host`, `port`, `queuedCommands`, `maxQueuedCommands`, `events`, `maxEvents`, `observationSeq`, `lastError`, plus the full host status as `agent` |
+| `observe` | `resources/read` of `tla://observation` | `{ "observationSeq", "observation" }`; before the first publication `0` and `{}` |
+| `events` | `events/read` with topics `tla`, `app.log`, `operation.completed` | `{ "latestSeq", "oldestSeq", "events": [{ "seq", "event" }] }` |
+| `act` | `tools/call` of `tla.<type>` with `waitMs: 0` | `{ "accepted": true, "commandSeq": <operation id>, "operation" }`; an unknown type returns error `-32004` `unsupported:<type>` |
 
-The standard slots of `act` (`targetId`, `itemId`, `auxId`, `x`, `y`, `screenX`, `screenY`, `intArg`,
-`stringArg`, `append`) are type-checked by the Engine: identifiers are JSON integers or decimal strings,
-coordinates and `intArg` are 32-bit JSON integers (a string such as `"5"` is rejected with `-32602`), and
-`append` is a boolean. Project fields outside the slots (`sceneryProtoId` for `use_skill`) arrive in
-`paramsJson` and are read by `Scripts/AiControl.fos`. Observations and events must be JSON objects.
+Identifier slots of `act` travel as decimal strings, because the script JSON reader keeps
+32-bit integers. `app.log` events of every category except `warning` become
+`runtime_exception` events; a failed `operation.completed` of a `tla.*` tool whose handler
+threw (`Script tool handler failed`) becomes a failed `command_completed`, because such a
+handler never pushes its own. Other host topics are skipped.
+
+Tokens are `Agent.Tokens` entries (`label:scope,scope:secret`); the adapter's
+`TLA_AI_TOKEN` / `--token` is the secret. Without tokens the host admits loopback peers only.
+
+The Engine's built-in tools share the connection, for example `app.log` (recent log lines),
+`frontend.capture` (last frame as PNG) and `app.quit`, which requests the ordinary client
+shutdown (scope `control`; embedded clients have no such tool). An inline capture is limited to
+600 KiB and a 1024x768 map frame exceeds it: pass a smaller `maxSide` (640 fits) or a relative
+`path`, which is written under `Common.UserWritablePath`. See the
+[agent host guide](../Engine/Docs/en/how-to/project/agent-host.md) for the full list.
 
 ## Observation (schemaVersion 1)
 
@@ -97,15 +116,18 @@ database restart can restore the controlled character's complete entity graph.
 Pushed for client lifecycle/world changes: `bridge_started` / `bridge_stopped`, `connecting` /
 `connecting_failed` / `connected` / `disconnected`, `login_success`, `info_message`, `input_lost`,
 `map_load` / `map_unload`, `critter_in` / `critter_out`, `item_map_in` / `item_map_out`,
-`item_inv_in` / `item_inv_out`, `receive_items`, `screen_change`, `console_message`, and the native
-`command_completed`. The native bridge also emits `runtime_exception` events when the engine log shows
-script exceptions, assertions, or fatal/error markers.
+`item_inv_in` / `item_inv_out`, `receive_items`, `screen_change`, `console_message`, and
+`command_completed` from the command handler. The transport adds `runtime_exception` events when the
+engine log (`app.log`) shows script exceptions, assertions, or fatal/error markers.
 
-The event buffer is in-memory only. Keep the latest `seq` from `events` and ask for events after it.
+The host journal is in-memory only and keeps the newest `Agent.MaxEvents` events; bridge events,
+operation results and engine log entries share it. Keep the latest `seq` from `events` and ask for
+events after it.
 
 ## Commands
 
-Queued through `act`, consumed by the client loop, routed through normal player intent:
+Called as tools `tla.<type>` (the adapter's `act`), run on the client loop before `OnLoop`, routed
+through normal player intent:
 
 | Type | Main params | Behavior |
 |------|-------------|----------|

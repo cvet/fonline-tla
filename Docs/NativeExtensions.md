@@ -10,7 +10,7 @@ TLA keeps project policy here; a Markdown link is not automatic instruction load
 | Source | Responsibility |
 | --- | --- |
 | `CommonExtension.cpp` | Shared SHA helpers; bundled `SHA/` is a static library. |
-| `ServerExtension.cpp` | Dialog plumbing and visibility hooks. |
+| `ServerExtension.cpp` | Dialog plumbing; `ServerInitHook` owns the critter and item visibility rules in `ServerEngine::Hooks` (look distance, sneak, traps, `Look.LookMinimum`). Map views keep the Engine default (everything visible). |
 | `ClientExtension.cpp` / `.h` | `Game.FormatTags`, `ClientInitHook`, `ClientExtData` and embedded-client index. |
 | `BakerExtension.cpp`, `DialogBaker.*` | Project dialog baking and baker setup. |
 | `Dialogs.*` | Dialog parsing/runtime representation shared by game roles. |

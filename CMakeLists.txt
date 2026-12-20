@@ -39,11 +39,13 @@ SetOptionValues(
     FO_UNIT_TESTS ON
     FO_OUTPUT_PATH ${CMAKE_CURRENT_SOURCE_DIR})
 
-# The Engine AiControl listener (Game.AiControl* script API) is a development tool. Every package
-# defined below is a development or test package, so it stays on by default; a release or store
-# build must configure with -DTLA_AI_CONTROL=OFF so the binary carries no listening-socket code.
-option(TLA_AI_CONTROL "Compile the AiControl listener into development clients" ON)
-SetOption(FO_AI_CONTROL ${TLA_AI_CONTROL})
+# The Engine agent host (Game.Agent* script API, used by Scripts/AiControl.fos) is a development tool.
+# Every package defined below is a development or test package, so it stays on by default; a release
+# or store build must configure with -DTLA_AI_CONTROL=OFF so the binary carries no agent transport.
+option(TLA_AI_CONTROL "Compile the agent host into development clients and the mapper" ON)
+if(TLA_AI_CONTROL)
+    SetOption(FO_AGENT_INTERFACE_ROLES "Client Mapper")
+endif()
 
 # ---------------------------------------------------------------------------
 # Stage 1: Init — options, platform detection, compiler/link flags.

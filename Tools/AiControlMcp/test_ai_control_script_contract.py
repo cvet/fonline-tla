@@ -21,11 +21,17 @@ def script_source() -> str:
     return SCRIPT_PATH.read_text(encoding="utf-8-sig")
 
 
+def command_catalog(source: str) -> str:
+    # One list feeds both the agent tool registration and observation.availableActions
+    start = source.index("const string[] CommandTypes = {")
+    end = source.index("};", start) + len("};")
+    available = source.index("string AvailableActionsJson()")
+    assert "CommandTypes" in source[available : source.index("// --- Параметры", available)]
+    return source[start:end]
+
+
 def available_action_types(source: str) -> set[str]:
-    start = source.index("string AvailableActionsJson()")
-    end = source.index("// --- Параметры", start)
-    declaration = source[start:end].split("string[] entries", 1)[0]
-    return set(re.findall(r'"([a-z][a-z0-9_]*)"', declaration))
+    return set(re.findall(r'"([a-z][a-z0-9_]*)"', command_catalog(source)))
 
 
 def handled_action_types(source: str) -> set[str]:
@@ -63,7 +69,7 @@ class AiControlScriptContractTests(unittest.TestCase):
         source = script_source()
         self.assertIn('RawMember("uiPrompt", UiPromptJson(activeScreen))', source)
         self.assertIn('if (type == "ui_answer")', source)
-        self.assertIn('"ui_answer",', source[source.index("string AvailableActionsJson()"):])
+        self.assertIn('"ui_answer",', command_catalog(source))
 
     def test_dialog_box_confirmation_metadata_is_not_reported_as_safe_choice(self) -> None:
         source = script_source()
@@ -73,7 +79,7 @@ class AiControlScriptContractTests(unittest.TestCase):
     def test_context_screen_command_is_observed_by_catalog(self) -> None:
         source = script_source()
         self.assertIn('if (type == "show_context_screen")', source)
-        self.assertIn('"show_context_screen",', source[source.index("string AvailableActionsJson()"):])
+        self.assertIn('"show_context_screen",', command_catalog(source))
 
     def test_visible_critters_expose_proto_and_dialog_identity_for_quest_tracing(self) -> None:
         source = script_source()
@@ -105,7 +111,7 @@ class AiControlScriptContractTests(unittest.TestCase):
             "AiControlReceiveQaPropSet(CritterProperty prop, int32 value, int32 requestId)",
             source,
         )
-        self.assertIn('StringMember("type", "qa_prop_set")', source)
+        self.assertIn('PushEvent("qa_prop_set"', source)
         self.assertIn("AiControlQaSetProp(prop, intArg, hexX)", source)
 
     def test_normal_dialog_path_emits_qa_diagnostics_without_bypassing_dialogs(self) -> None:
@@ -114,7 +120,7 @@ class AiControlScriptContractTests(unittest.TestCase):
             encoding="utf-8-sig"
         )
         self.assertIn("AiControlReceiveTalkDiagnostic", source)
-        self.assertIn('StringMember("type", "talk_diagnostic")', source)
+        self.assertIn('PushEvent("talk_diagnostic"', source)
         self.assertIn("Dialogs::RunDialog(cr, npc, false);", drop_menu_source)
         self.assertNotIn("ignoreDistance : true", drop_menu_source)
 
@@ -260,7 +266,7 @@ class AiControlScriptContractTests(unittest.TestCase):
         self.assertIn("///@ RemoteCall Server AiControlQaShowDialogBox()", source)
         self.assertIn('if (type == "qa_show_dialog_box")', source)
         self.assertIn('CurPlayer.ServerCall.AiControlQaShowDialogBox()', source)
-        self.assertIn('"qa_show_dialog_box"};', source[source.index("string AvailableActionsJson()"):])
+        self.assertIn('"qa_show_dialog_box"};', command_catalog(source))
 
         start = source.index("void AiControlQaShowDialogBox(Player player)")
         end = source.index("void AiControlQaTeleportGlobal(Player player)", start)

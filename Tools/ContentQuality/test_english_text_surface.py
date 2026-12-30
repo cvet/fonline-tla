@@ -67,7 +67,7 @@ def collect_english_surface() -> tuple[dict[str, set[str]], set[str]]:
     for path in english_surface_files():
         text = path.read_text(encoding="utf-8-sig", errors="strict")
         if path.parent == PROJECT_ROOT / "Texts":
-            # A .fotxt pack contains bare entries; only dialogs use language sections.
+            # The file name gives the language of a .fotxt pack; its [Collection language] section is not an entry.
             has_english_section = True
             identities = {identity for line in text.splitlines()
                           if (identity := cyrillic_fotxt_identity(line)) is not None}

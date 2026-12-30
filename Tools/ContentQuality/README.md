@@ -88,9 +88,10 @@ and exact language/property/key tuples remove those escapes.
   braces, brackets and Cyrillic text, but the parsers do not support multiline
   values or indented entry lines.
 - A dialog section header must be a standalone line such as `[Text engl]`; a
-  bracket inside an entry value is ordinary text. Bare `.fotxt` entries need
-  no language header; the filename selects their language. The missing-section
-  list covers dialogs only.
+  bracket inside an entry value is ordinary text. A `.fotxt` pack
+  starts with its `[Collection language]` section, which the Engine requires; these
+  tests select the language by the filename. The missing-section list covers
+  dialogs only.
 - The English scan detects only literal U+0400..U+04FF characters. It does not
   judge translation quality, prove that a key is used, or replace runtime text
   validation.

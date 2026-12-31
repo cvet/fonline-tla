@@ -13,6 +13,7 @@ struct ServerExtData
     nptr<const Property> IsAlwaysView {};
     nptr<const Property> IsTrap {};
     nptr<const Property> TrapValue {};
+    nptr<const Property> CritterSlot {};
     unique_nptr<DialogManager> DialogMngr {};
 };
 
@@ -30,6 +31,7 @@ static auto GetServerExtData(ptr<const ServerEngine> server) -> const ServerExtD
 
 static auto CheckCritterVisibility(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Critter> target) -> CritterVisibilityMode;
 static auto CheckItemVisibility(ptr<const ServerEngine> server, ptr<const Map> map, ptr<const Critter> cr, ptr<const Item> item) -> bool;
+static auto CheckInventoryItemVisibility(ptr<const ServerEngine> server, ptr<const Item> item) -> bool;
 
 FO_BEGIN_NAMESPACE
 ///@ EngineHook
@@ -80,6 +82,11 @@ void FO_NAMESPACE ServerInitHook(ptr<ServerEngine> server)
     FO_VERIFY_AND_THROW(ext_data.IsTrap, "Item property IsTrap not found");
     ext_data.TrapValue = item_props->FindProperty("TrapValue");
     FO_VERIFY_AND_THROW(ext_data.TrapValue, "Item property TrapValue not found");
+    ext_data.CritterSlot = item_props->FindProperty("CritterSlot");
+    FO_VERIFY_AND_THROW(ext_data.CritterSlot, "Item property CritterSlot not found");
+
+    // Engine tests own this rule themselves, so the project claims it only on a real server
+    server->Hooks.SetInventoryItemVisibility("TLA", [const_server](ptr<const Item> item) { return CheckInventoryItemVisibility(const_server, item); });
 
     ext_data.DialogMngr = safe_alloc::make_unique<DialogManager>(*server);
     ext_data.DialogMngr->LoadFromResources(server->Resources);
@@ -137,6 +144,13 @@ static auto CheckItemVisibility(ptr<const ServerEngine> server, ptr<const Map> m
 
     look_dist = std::max(look_dist, ext_data.LookMinimum);
     return look_dist >= dist;
+}
+
+// Observers see equipment, the plain inventory (slot 0) stays private
+static auto CheckInventoryItemVisibility(ptr<const ServerEngine> server, ptr<const Item> item) -> bool
+{
+    const auto& ext_data = GetServerExtData(server);
+    return item->GetProperties()->GetValue<uint8_t>(ext_data.CritterSlot.get()) != 0;
 }
 
 nptr<DialogPack> FO_NAMESPACE Server_Game_GetDialogPack(ptr<ServerEngine> server, hstring packId)

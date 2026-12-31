@@ -1,0 +1,223 @@
+// Test_Equipment — тесты слотов экипировки: обмен предметов, видимость окружающим, сброс слота у покинувшего инвентарь
+// и у отделённого предмета, выбор предмета по прототипу. Правила слотов переехали из движка в проект (2026.1.305).
+// Сторона: SERVER. Связи: Equipment, ItemStacks, Test_ItemStacks (SpawnTestCritter).
+namespace Test_Equipment
+{
+
+#if SERVER
+
+[[ModuleInit]]
+void InitTestEquipment()
+{
+    Game.OnTestingInit.Subscribe(OnTestingInit);
+}
+
+[[Event]]
+void OnTestingInit()
+{
+    Testing::RegisterTest("equipment", "occupied_slot_swaps_items", OccupiedSlotSwapsItems);
+    Testing::RegisterTest("equipment", "only_equipped_items_are_public", OnlyEquippedItemsArePublic);
+    Testing::RegisterTest("equipment", "slot_and_section_do_not_leave_with_the_item", SlotAndSectionDoNotLeaveWithTheItem);
+    Testing::RegisterTest("equipment", "split_part_is_not_equipped", SplitPartIsNotEquipped);
+    Testing::RegisterTest("equipment", "find_item_prefers_the_inventory", FindItemPrefersTheInventory);
+    Testing::RegisterTest("equipment", "npc_holds_the_weapon_given_by_the_map", NpcHoldsTheWeaponGivenByTheMap);
+    Testing::RegisterTest("equipment", "map_weapon_returns_to_its_hand", MapWeaponReturnsToItsHand);
+    Testing::RegisterTest("equipment", "generated_map_arms_its_npcs", GeneratedMapArmsItsNpcs);
+}
+
+// Занятый слот принимает новый предмет, а прежний уходит туда, откуда тот пришёл.
+void OccupiedSlotSwapsItems(Testing::TestContext ctx)
+{
+    Critter? npc = Test_ItemStacks::SpawnTestCritter(ctx, Content::Critter::MasterTrader);
+    if (npc == null) {
+        return;
+    }
+
+    Item pistol = ItemStacks::AddItem(npc, Content::Item::_10mm_pistol, 1);
+    Item brain = ItemStacks::AddItem(npc, Content::Item::abnormal_brain, 1);
+    Equipment::ChangeItemSlot(npc, pistol.Id, CritterItemSlot::Main);
+    Equipment::ChangeItemSlot(npc, brain.Id, CritterItemSlot::Secondary);
+
+    Equipment::ChangeItemSlot(npc, pistol.Id, CritterItemSlot::Secondary);
+    Testing::ExpectEq(ctx, int(pistol.CritterSlot), int(CritterItemSlot::Secondary), "Пистолет переложен во вторую руку");
+    Testing::ExpectEq(ctx, int(brain.CritterSlot), int(CritterItemSlot::Main), "Вытесненный предмет занял освободившуюся руку");
+
+    Equipment::ChangeItemSlot(npc, brain.Id, CritterItemSlot::Inventory);
+    Testing::ExpectEq(ctx, int(brain.CritterSlot), int(CritterItemSlot::Inventory), "Предмет убран в инвентарь");
+    Testing::ExpectEq(ctx, int(pistol.CritterSlot), int(CritterItemSlot::Secondary), "Инвентарь никого не вытесняет");
+}
+
+// Окружающие видят экипировку и не видят содержимое инвентаря.
+void OnlyEquippedItemsArePublic(Testing::TestContext ctx)
+{
+    Critter? npc = Test_ItemStacks::SpawnTestCritter(ctx, Content::Critter::MasterTrader);
+    if (npc == null) {
+        return;
+    }
+
+    Item armor = ItemStacks::AddItem(npc, Content::Item::leather_armor, 1);
+    Testing::Expect(ctx, !armor.IsPublic(), "Предмет в инвентаре скрыт от окружающих");
+    Equipment::ChangeItemSlot(npc, armor.Id, CritterItemSlot::Armor);
+    Testing::Expect(ctx, armor.IsPublic(), "Надетая броня видна окружающим");
+    Equipment::ChangeItemSlot(npc, armor.Id, CritterItemSlot::Inventory);
+    Testing::Expect(ctx, !armor.IsPublic(), "Снятая броня снова скрыта");
+}
+
+// Предмет приходит к следующему владельцу без слота и без секции контейнера.
+void SlotAndSectionDoNotLeaveWithTheItem(Testing::TestContext ctx)
+{
+    Critter? npc = Test_ItemStacks::SpawnTestCritter(ctx, Content::Critter::MasterTrader);
+    if (npc == null) {
+        return;
+    }
+
+    Item cont = ItemStacks::AddItem(npc, Content::Item::backpack, 1);
+    Item pistol = ItemStacks::AddItem(npc, Content::Item::_10mm_pistol, 1);
+    Equipment::ChangeItemSlot(npc, pistol.Id, CritterItemSlot::Main);
+
+    ItemStacks::MoveItem(pistol, 1, cont, Tla::MakeContainerStack(1));
+    Testing::ExpectEq(ctx, int(pistol.CritterSlot), int(CritterItemSlot::Inventory), "Слот сброшен при уходе в контейнер");
+    Testing::ExpectEq(ctx, int(ItemStacks::GetItems(cont, Tla::MakeContainerStack(1)).length()), 1, "Предмет лежит в своей секции");
+
+    ItemStacks::MoveItem(pistol, 1, cont, Tla::MakeContainerStack(2));
+    Testing::ExpectEq(ctx, int(ItemStacks::GetItems(cont, Tla::MakeContainerStack(1)).length()), 0, "Прежняя секция пуста");
+    Testing::ExpectEq(ctx, int(ItemStacks::GetItems(cont, Tla::MakeContainerStack(2)).length()), 1, "Секция сменилась внутри контейнера");
+    Testing::ExpectEq(ctx, int(ItemStacks::GetItems(cont, Tla::RootContainerStack()).length()), 1, "Пустая секция означает всё содержимое");
+
+    ItemStacks::MoveItem(pistol, 1, npc);
+    Testing::Expect(ctx, pistol.ContainerStack == any(), "Секция сброшена при уходе из контейнера");
+    Testing::ExpectEq(ctx, int(pistol.CritterSlot), int(CritterItemSlot::Inventory), "Предмет вернулся в инвентарь, а не в руку");
+}
+
+// Часть стопки, отделённая от предмета в руке, сама не надета.
+void SplitPartIsNotEquipped(Testing::TestContext ctx)
+{
+    Critter? npc = Test_ItemStacks::SpawnTestCritter(ctx, Content::Critter::MasterTrader);
+    if (npc == null) {
+        return;
+    }
+
+    Item stack = ItemStacks::AddItem(npc, Content::Item::stimpak, 5);
+    Item cont = ItemStacks::AddItem(npc, Content::Item::backpack, 1);
+    Equipment::ChangeItemSlot(npc, stack.Id, CritterItemSlot::Main);
+
+    Item? part = ItemStacks::MoveItem(stack, 2, cont, Tla::RootContainerStack());
+    Testing::Expect(ctx, part != null, "Часть стопки переложена");
+    if (part == null) {
+        return;
+    }
+
+    Testing::Expect(ctx, part.Id != stack.Id, "Отделённая часть — отдельный предмет");
+    Testing::ExpectEq(ctx, int(part.CritterSlot), int(CritterItemSlot::Inventory), "Отделённая часть не надета");
+    Testing::ExpectEq(ctx, int(stack.CritterSlot), int(CritterItemSlot::Main), "Остаток стопки остался в руке");
+}
+
+// Из нескольких предметов прототипа берётся лежащий в инвентаре, надетый — только если другого нет.
+void FindItemPrefersTheInventory(Testing::TestContext ctx)
+{
+    Critter? npc = Test_ItemStacks::SpawnTestCritter(ctx, Content::Critter::MasterTrader);
+    if (npc == null) {
+        return;
+    }
+
+    Testing::Expect(ctx, ItemStacks::FindItem(npc, Content::Item::_10mm_pistol) == null, "Отсутствующий предмет не находится");
+    Item held = ItemStacks::AddItem(npc, Content::Item::_10mm_pistol, 1);
+    Equipment::ChangeItemSlot(npc, held.Id, CritterItemSlot::Main);
+    Item? onlyHeld = ItemStacks::FindItem(npc, Content::Item::_10mm_pistol);
+    Testing::Expect(ctx, onlyHeld != null && onlyHeld.Id == held.Id, "Единственный предмет находится и в руке");
+
+    Item spare = ItemStacks::AddItem(npc, Content::Item::_10mm_pistol, 1);
+    Item? found = ItemStacks::FindItem(npc, Content::Item::_10mm_pistol);
+    Testing::Expect(ctx, found != null && found.Id == spare.Id, "Предмет из инвентаря важнее надетого");
+}
+
+// Предмет, каким его создаёт генерация карты: со слотом, записанным в карте.
+Item CreateMapItem(hstring pid, CritterItemSlot slot)
+{
+    dict<ItemProperty, int> props = {{ItemProperty::CritterSlot, int(slot)}};
+    return Game.CreateItem(pid, props);
+}
+
+// Оружие карты NPC берёт в указанную руку; патроны, второе оружие для занятой руки и предмет с земли остаются в инвентаре.
+void NpcHoldsTheWeaponGivenByTheMap(Testing::TestContext ctx)
+{
+    Critter? npc = Test_ItemStacks::SpawnTestCritter(ctx, Content::Critter::MasterTrader);
+    if (npc == null) {
+        return;
+    }
+
+    Item pistol = CreateMapItem(Content::Item::_10mm_pistol, CritterItemSlot::Main);
+    Item knife = CreateMapItem(Content::Item::knife, CritterItemSlot::Secondary);
+    Item extra = CreateMapItem(Content::Item::desert_eagle, CritterItemSlot::Main);
+    Item ammo = CreateMapItem(Content::Item::_10mm_jhp, CritterItemSlot::Main);
+    Testing::ExpectEq(ctx, int(pistol.CritterSlot), int(CritterItemSlot::Inventory), "До выдачи NPC предмет ни у кого не надет");
+
+    Item[] items = {ammo, pistol, knife, extra};
+    for (int i = 0; i < int(items.length()); i++) {
+        Game.MoveItem(items[i], npc);
+    }
+
+    Testing::ExpectEq(ctx, int(pistol.CritterSlot), int(CritterItemSlot::Main), "Пистолет в руке");
+    Testing::ExpectEq(ctx, int(knife.CritterSlot), int(CritterItemSlot::Secondary), "Нож во второй руке");
+    Testing::ExpectEq(ctx, int(ammo.CritterSlot), int(CritterItemSlot::Inventory), "Патроны в инвентаре");
+    Testing::ExpectEq(ctx, int(extra.CritterSlot), int(CritterItemSlot::Inventory), "Занятую руку второе оружие не освобождает");
+    Testing::ExpectEq(ctx, int(extra.HomeSlot), int(CritterItemSlot::Inventory), "Лишнее оружие своей руки не получает");
+
+    // Через ItemStacks оружие передают скрипты и игроки: слот карты на него больше не действует
+    Critter? other = Test_ItemStacks::SpawnTestCritter(ctx, Content::Critter::MasterTrader);
+    if (other == null) {
+        return;
+    }
+
+    ItemStacks::MoveItem(pistol, 1, other);
+    Testing::ExpectEq(ctx, int(pistol.CritterSlot), int(CritterItemSlot::Inventory), "Переданное оружие не в руке");
+    Testing::ExpectEq(ctx, int(pistol.HomeSlot), int(CritterItemSlot::Inventory), "Своя рука у нового владельца не действует");
+
+    Item found = CreateMapItem(Content::Item::_10mm_pistol, CritterItemSlot::Main);
+    ItemStacks::MoveItem(found, 1, npc);
+    Testing::ExpectEq(ctx, int(found.CritterSlot), int(CritterItemSlot::Inventory), "Поднятое скриптом оружие карты не в руке");
+}
+
+// После боя другое оружие уступает руку оружию карты.
+void MapWeaponReturnsToItsHand(Testing::TestContext ctx)
+{
+    Critter? npc = Test_ItemStacks::SpawnTestCritter(ctx, Content::Critter::MasterTrader);
+    if (npc == null) {
+        return;
+    }
+
+    Item pistol = CreateMapItem(Content::Item::_10mm_pistol, CritterItemSlot::Main);
+    Game.MoveItem(pistol, npc);
+    Item other = ItemStacks::AddItem(npc, Content::Item::desert_eagle, 1);
+    Equipment::ChangeItemSlot(npc, other.Id, CritterItemSlot::Main);
+    Testing::ExpectEq(ctx, int(pistol.CritterSlot), int(CritterItemSlot::Inventory), "Другое оружие вытесняет пистолет");
+
+    Testing::Expect(ctx, Equipment::RestoreHomeSlot(npc), "Пистолет возвращается в руку");
+    Testing::ExpectEq(ctx, int(pistol.CritterSlot), int(CritterItemSlot::Main), "Пистолет снова в руке");
+    Testing::ExpectEq(ctx, int(other.CritterSlot), int(CritterItemSlot::Inventory), "Другое оружие убрано");
+    Testing::Expect(ctx, !Equipment::RestoreHomeSlot(npc), "Повторять нечего");
+}
+
+// Настоящая карта: у каждой турели склада в карте записано оружие в руке, у одной — два.
+void GeneratedMapArmsItsNpcs(Testing::TestContext ctx)
+{
+    Location? loc = Testing::CreateTestLocation(ctx, Content::Location::warehouse5);
+    if (loc == null) {
+        return;
+    }
+
+    Critter[] critters = loc.GetMapByIndex(0).GetCritters(CritterFindType::Any);
+    int armed = 0;
+    for (int i = 0; i < int(critters.length()); i++) {
+        Item? weapon = critters[i].GetItem(ItemProperty::CritterSlot, int(CritterItemSlot::Main));
+        if (weapon != null && weapon.ProtoId == Content::Item::gun_turret_weapon) {
+            armed++;
+        }
+    }
+
+    Testing::ExpectEq(ctx, armed, 3, "Турели склада вооружены");
+}
+
+#endif
+
+}

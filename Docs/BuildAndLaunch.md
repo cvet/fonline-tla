@@ -154,6 +154,7 @@ animation or rendering path. Never lower a check to hide a timing-sensitive fail
 | Script syntax/API | `Compile AngelScript` | `TLA_ASCompiler.log`, `Build/_errors.txt` |
 | Bake/dialog/map/proto/text | `Bake Resources` | `TLA_Baker.log`, `TLA_BakerLib.log`, `Build/_bake.log`, `Build/_errors.txt` |
 | Native compile/link | Narrowest affected target | First compiler/linker error and full target output |
+| Native build makes no progress, or `CL.exe` reports "The paging file is too small" | Builds of other checkouts: the Engine shares one machine-wide compiler limit (`EnforceProcessCountAcrossBuilds`) | Append `-- -m:1 -nr:false -p:UseMultiToolTask=false -p:EnforceProcessCountAcrossBuilds=false -p:CL_MPCount=3` to `cmake --build` |
 | Server startup | ServerHeadless with `LocalTest` | `TLA_ServerHeadless.log`, `TLA_Server.log` |
 | Client presentation/input | Matching server and client | `TLA_Client.log`, fresh screenshots and visible action |
 | Mapper | Build/run Mapper | `TLA_Mapper.log` |

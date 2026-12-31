@@ -34,16 +34,46 @@ destroys is a contract violation — see
 [Scripts](Scripts.md#project-adapters-that-must-not-be-bypassed). Regression
 owner: `Scripts/Tests/Test_ItemStacks.fos`.
 
+Container sections are the server property `Item.ContainerStack`, owned by
+`ItemStacks`: the Engine knows only which container holds an item. Read a
+section with `ItemStacks::GetItems(cont, stackId)` (the Engine's
+`cont.GetItems()` returns the whole content). The section is cleared when an
+item moves to a critter or a hex and on every new item.
+
+`ItemStacks::FindItem(cr, pid)` (server and client) finds a critter's item by
+prototype: the first one in `Inventory`, otherwise the last equipped one.
+
 ## Equipment slots
 
-`CritterItemSlot` is engine `Inventory = 0`, `Main = 1`, `Outside = 255`,
-extended by `Scripts/GameEnums.fos` with `Secondary = 2`,
-`Armor = 3`. [TLA.fomain](../TLA.fomain) `Critter.CritterSlot*` vectors index
-by slot value: all four slots enabled; `SendData = False True True True`
-(Main, Secondary and Armor allow public item data; Inventory does not).
-`Item::CanSendItem(as_public)` applies this vector only to public sends, so
-it does not suppress the owner's inventory data. `MultiItem = True False
-False False` means only Inventory holds several items.
+Slots belong to the project; the Engine tracks only the holder of an item.
+`Scripts/GameEnums.fos` declares `CritterItemSlot` (`Inventory = 0`, `Main = 1`,
+`Secondary = 2`, `Armor = 3`, `Outside = 255`), and
+[Scripts/Equipment.fos](../Scripts/Equipment.fos) owns the property
+`Item.CritterSlot` (`PublicSync Persistent`) and its rules. The numbers and
+names are saved data and must not change.
+
+- `Equipment::ChangeItemSlot(cr, itemId, slot)` is the only server writer.
+  `Inventory` holds any number of items, every other slot holds one.
+- `Game.OnCritterItemMoved(cr, item, fromSlot)` is a project server event. It
+  fires when an item arrives (`fromSlot = Outside`), leaves (`Ownership` is
+  `Nowhere`) or changes its slot; for a swap the displaced item comes first.
+- The slot returns to `Inventory` when the item leaves its critter and on every
+  new item, so clones and split parts start unequipped.
+- A map arms its NPCs: a **weapon** authored with `CritterSlot = Main/Secondary`
+  goes into that hand when the map is generated, and the server property
+  `Item.HomeSlot` remembers the hand while this NPC owns the weapon. An idle living
+  NPC without favorite items takes it back after using another weapon
+  (`Equipment::RestoreHomeSlot`, called from `FavoriteItem`). Authored non-weapons
+  (ammo, keys) stay in the inventory, because an NPC cannot attack with them in
+  hand; so does a weapon for an occupied hand or one the model cannot animate.
+  Bags (`BagId > 1`) replace the whole inventory and equip through `FavoriteItem`.
+- Other players see every item outside `Inventory`. The rule is
+  `CheckInventoryItemVisibility` in `SourceExt/ServerExtension.cpp`; the owner
+  always receives the whole inventory. Call `item.RefreshVisibility()` after
+  changing anything the rule reads. Observers get the animation of the move
+  through `CritterActionCalls::ItemSlotMoved`.
+
+Regression owner: `Scripts/Tests/Test_Equipment.fos`.
 
 `CritterItem::GetActive(cr, slot)` (`Scripts/CritterItem.fos`) never
 returns null for combat-relevant slots: an empty Armor slot yields the
@@ -61,7 +91,7 @@ The client checks them before sending the move, and the server repeats the check
 for the player's RemoteCall `MoveInvItem` (`CritterActions::IsInvItemMoveAllowed`
 fires the same event; a forged call is rejected with an exception). NPC AI moves
 through `CritterActions::MoveInvItem` directly and skips the rule; covered by
-`critter_actions.inv_item_move_slot_rule`. `ChangeItemSlot` also swaps the
+`critter_actions.inv_item_move_slot_rule`. `Equipment::ChangeItemSlot` also swaps the
 previous occupant of the target slot into the source slot, so moving worn armor
 into an occupied hand leaves the hand item in Armor.
 `ItemMovement::RefreshArmorAppearance` derives the model and `CurrentArmorPerk`

@@ -11,6 +11,10 @@ namespace ItemStacks
 
 ///@ Property Item Common bool Stackable
 ///@ Property Item Common int32 Count Mutable PublicSync Persistent
+
+// Секция контейнера, в которой лежит предмет (хранилища по игрокам, ящики событий); вне контейнера пустая.
+///@ Property Item Server any ContainerStack Mutable Persistent
+
 ///@ Setting Server int32 Critter.MaxAddUnstackableItems
 
 #if SERVER
@@ -22,13 +26,53 @@ void InitItemStacks()
     Game.OnItemInit.Subscribe(OnItemInit, EventPriority::Highest);
 }
 
-// Новый предмет без количества — одна единица: прототипы количества обычно не задают
+// Новый предмет без количества — одна единица: прототипы количества обычно не задают. Копия предмета из контейнера
+// приходит с его секцией, а сама ещё нигде не лежит.
 [[Event]]
 void OnItemInit(Item item, bool firstTime)
 {
     if (firstTime && item.Count == 0) {
         item.Count = 1;
     }
+
+    if (firstTime) {
+        ClearContainerStack(item);
+    }
+}
+
+void ClearContainerStack(Item item)
+{
+    if (item.ContainerStack != any()) {
+        item.ContainerStack = any();
+    }
+}
+
+// Предметы секции контейнера; пустая секция означает всё содержимое.
+Item[] GetItems(Item cont, any stackId)
+{
+    Item[] items = cont.GetItems();
+    if (stackId == any()) {
+        return items;
+    }
+
+    Item[] result = {};
+    for (int i = 0; i < int(items.length()); i++) {
+        if (items[i].ContainerStack == stackId) {
+            result.insertLast(items[i]);
+        }
+    }
+
+    return result;
+}
+
+// Кладёт предмет в секцию контейнера; внутри того же контейнера меняется только секция.
+Item? PlaceInContainer(Item item, Item cont, any stackId)
+{
+    if (item.ContainerStack != stackId) {
+        item.ContainerStack = stackId;
+    }
+
+    return Game.MoveItem(item, cont);
 }
 
 // Стопка прототипа у криттера, в которую сливаются единицы: первый его предмет в любом слоте.
@@ -41,7 +85,7 @@ Item? FindStack(Critter cr, hstring pid)
 // Стопка прототипа в контейнере: первый его предмет в секции (пустая секция совпадает с любой).
 Item? FindStack(Item cont, hstring pid, any stackId)
 {
-    Item[] items = cont.GetItems(stackId);
+    Item[] items = GetItems(cont, stackId);
 
     for (int i = 0; i < int(items.length()); i++) {
         if (items[i].ProtoId == pid) {
@@ -128,12 +172,12 @@ Item AddItem(Item cont, hstring pid, int count, any stackId)
     }
 
     if (Game.GetProtoItem(pid).Stackable) {
-        return Placed(Game.MoveItem(CreateUnits(pid, count), cont, stackId), pid);
+        return Placed(PlaceInContainer(CreateUnits(pid, count), cont, stackId), pid);
     }
 
     Item? last = null;
     for (int i = 0; i < UnstackableInstances(count); i++) {
-        last = Placed(Game.MoveItem(CreateUnits(pid, 1), cont, stackId), pid);
+        last = Placed(PlaceInContainer(CreateUnits(pid, 1), cont, stackId), pid);
     }
 
     verify(last != null, "Adding non-stackable units must create an instance", cont, pid);
@@ -217,7 +261,7 @@ void DestroyItem(Critter cr, hstring pid, int count)
     }
 
     for (int i = 0; i < count; i++) {
-        Item? item = cr.GetItem(pid);
+        Item? item = FindItem(cr, pid);
         if (item == null) {
             break;
         }
@@ -251,6 +295,9 @@ Item? MoveItem(Item item, int count, Critter toCr)
     }
 
     Item piece = item.Stackable && count < item.Count ? SplitItem(item, count) : item;
+    ClearContainerStack(piece);
+    // Своя рука бывает только у оружия, которое NPC получил от карты
+    Equipment::SetHomeSlot(piece, CritterItemSlot::Inventory);
     return Game.MoveItem(piece, toCr);
 }
 
@@ -272,7 +319,7 @@ Item? MoveItem(Item item, int count, Item toCont, any stackId)
     }
 
     Item piece = item.Stackable && count < item.Count ? SplitItem(item, count) : item;
-    return Game.MoveItem(piece, toCont, stackId);
+    return PlaceInContainer(piece, toCont, stackId);
 }
 
 // То же для гекса карты: на земле стопки не сливаются.
@@ -285,6 +332,7 @@ Item? MoveItem(Item item, int count, Map toMap, mpos hex)
     }
 
     Item piece = item.Stackable && count < item.Count ? SplitItem(item, count) : item;
+    ClearContainerStack(piece);
     return Game.MoveItem(piece, toMap, hex);
 }
 
@@ -326,6 +374,25 @@ Item CloneItem(Item item, int count)
     Item copy = item.Clone();
     copy.Count = count;
     return copy;
+}
+
+#endif
+
+#if SERVER || CLIENT
+
+// Предмет прототипа у криттера: сначала из инвентаря, иначе последний из надетых; null, если такого нет.
+Item? FindItem(Critter cr, hstring pid)
+{
+    ProtoItem proto = Game.GetProtoItem(pid);
+    Item[] items = cr.GetItems(proto.ProtoId);
+
+    for (int i = 0; i < int(items.length()); i++) {
+        if (items[i].CritterSlot == CritterItemSlot::Inventory) {
+            return items[i];
+        }
+    }
+
+    return items.length() != 0 ? items[items.length() - 1] : null;
 }
 
 #endif

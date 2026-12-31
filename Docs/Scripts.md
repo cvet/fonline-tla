@@ -94,7 +94,8 @@ survive restart go through `UserOptions::Save`. Its local config keys must be
 
 | Owner | Contract |
 | --- | --- |
-| [ItemStacks.fos](../Scripts/ItemStacks.fos) | Owns `Count`, stacking, merging, splitting and count-aware moves/destruction. Use `ItemStacks::AddItem/CountItem/DestroyItem/MoveItem/SplitItem`; the Engine treats items as single instances. |
+| [ItemStacks.fos](../Scripts/ItemStacks.fos) | Owns `Count`, stacking, merging, splitting and count-aware moves/destruction. Use `ItemStacks::AddItem/CountItem/DestroyItem/MoveItem/SplitItem`; the Engine treats items as single instances. Also owns container sections (`GetItems(cont, stackId)`) and lookup by prototype (`FindItem(cr, pid)`). |
+| [Equipment.fos](../Scripts/Equipment.fos) | Owns `Item.CritterSlot`. Change a slot only with `Equipment::ChangeItemSlot`: it swaps the displaced item, updates what observers see and fires `Game.OnCritterItemMoved`. |
 | [Sounds.fos](../Scripts/Sounds.fos) | Use `Sounds::Play(name)`. It resolves case-insensitive paths, bare Fallout names such as `LEVELUP.ACM` and `NAME_1..NAME_N` series to baked exact resource paths; `Game.PlaySound` alone does not. |
 | [DayColor.fos](../Scripts/DayColor.fos) | Client and Mapper push the day/night tint each frame through `Map.SetDayColors`. The Engine no longer evaluates the old DayColor input curves. Missing submission leaves the white default and overexposes roofs/unlit sprites. |
 | [FalloutAnimation.fos](../Scripts/FalloutAnimation.fos) | Owns Fallout filename rules, poses and animation splices; generic frame data/rendering stays in Engine. See [Animation](Animation.md). |

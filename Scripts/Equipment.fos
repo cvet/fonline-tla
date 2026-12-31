@@ -1,0 +1,149 @@
+// Equipment — слоты экипировки криттера: хранение слота предмета, обмен предметов между слотами и уведомления о нём.
+// Движок с 2026.1.305 знает только владельца предмета, слоты целиком принадлежат проекту. Правила TLA повторяют прежние
+// движковые: в инвентаре предметов сколько угодно, в остальных слотах по одному, вытесненный предмет уходит в слот,
+// откуда пришёл новый. Окружающие видят всё, что лежит не в инвентаре (правило видимости — SourceExt/ServerExtension.cpp).
+// SERVER: ChangeItemSlot, событие OnCritterItemMoved, сброс слота у нового и у покинувшего инвентарь предмета,
+//  оружие, которое карта даёт NPC в руки (HomeSlot).
+// Связи: GameEnums (CritterItemSlot), ItemMovement (реакция на перенос), CritterActionCalls (показ наблюдателям).
+namespace Equipment
+{
+
+// Прежние имена и числа сохранены: по ним читаются сохранённые предметы и карты.
+///@ MigrationRule Property Item Rename CritSlot CritterSlot
+///@ MigrationRule Property Item Rename Slot CritterSlot
+///@ Property Item Common CritterItemSlot CritterSlot Mutable PublicSync Persistent
+
+// Рука, в которой NPC держит оружие по замыслу карты; Inventory — своей руки нет. Живёт, пока оружие у этого NPC.
+///@ Property Item Server CritterItemSlot HomeSlot Mutable Persistent
+
+// Предмет пришёл к криттеру (fromSlot = Outside), ушёл от него (Ownership = Nowhere) или сменил слот.
+///@ Event Server Game OnCritterItemMoved(Critter cr, Item item, CritterItemSlot fromSlot)
+
+#if SERVER
+
+[[ModuleInit]]
+void InitEquipment()
+{
+    // Раньше обычных обработчиков: они уже должны видеть предмет вне слотов. Highest у OnItemInit занят ItemStacks
+    Game.OnItemInit.Subscribe(OnItemInit, EventPriority::High);
+    Game.OnItemInvIn.Subscribe(OnItemInvIn, EventPriority::Highest);
+    Game.OnItemInvOut.Subscribe(OnItemInvOut, EventPriority::Highest);
+}
+
+// Новый предмет никем не надет: копия стопки из руки и предмет карты приходят со слотом исходника. Для оружия карты
+// этот слот запоминается и применяется, когда движок следом отдаёт предмет NPC. Патроны, ключи и прочее, что карты
+// тоже кладут в руки, остаются в инвентаре: с ними в руке NPC не может атаковать.
+[[Event]]
+void OnItemInit(Item item, bool firstTime)
+{
+    if (!firstTime) {
+        return;
+    }
+
+    CritterItemSlot slot = item.CritterSlot;
+    bool inHand = slot == CritterItemSlot::Main || slot == CritterItemSlot::Secondary;
+    SetHomeSlot(item, inHand && item.HasWeapon ? slot : CritterItemSlot::Inventory);
+
+    if (slot != CritterItemSlot::Inventory) {
+        item.CritterSlot = CritterItemSlot::Inventory;
+    }
+}
+
+[[Event]]
+void OnItemInvIn(Critter cr, Item item)
+{
+    Game.OnCritterItemMoved.Fire(cr, item, CritterItemSlot::Outside);
+
+    if (item.HomeSlot != CritterItemSlot::Inventory && item.CritterId == cr.Id) {
+        TakeInHomeHand(cr, item);
+    }
+}
+
+// Слот не должен уйти вместе с предметом к следующему владельцу.
+[[Event]]
+void OnItemInvOut(Critter cr, Item item)
+{
+    CritterItemSlot fromSlot = item.CritterSlot;
+    if (fromSlot != CritterItemSlot::Inventory) {
+        item.CritterSlot = CritterItemSlot::Inventory;
+    }
+
+    SetHomeSlot(item, CritterItemSlot::Inventory);
+    Game.OnCritterItemMoved.Fire(cr, item, fromSlot);
+}
+
+void SetHomeSlot(Item item, CritterItemSlot slot)
+{
+    if (item.HomeSlot != slot) {
+        item.HomeSlot = slot;
+    }
+}
+
+// Занятая рука или модель без нужной анимации оставляют оружие в инвентаре насовсем.
+void TakeInHomeHand(Critter cr, Item item)
+{
+    CritterItemSlot slot = item.HomeSlot;
+    if (cr.ControlledByPlayer || cr.GetItem(ItemProperty::CritterSlot, int(slot)) != null ||
+        Game.OnCritterCheckMoveItem.Fire(cr, item, slot) == EventResult::StopChain) {
+        SetHomeSlot(item, CritterItemSlot::Inventory);
+        return;
+    }
+
+    ChangeItemSlot(cr, item.Id, slot);
+}
+
+// Возвращает оружие карты в его руку, если в бою NPC брал другое; за вызов меняет один слот. true — слот изменён.
+bool RestoreHomeSlot(Critter cr)
+{
+    for (int slot = int(CritterItemSlot::Main); slot <= int(CritterItemSlot::Secondary); slot++) {
+        Item? item = cr.GetItem(ItemProperty::HomeSlot, slot);
+        if (item != null && item.CritterSlot != CritterItemSlot(slot)) {
+            ChangeItemSlot(cr, item.Id, CritterItemSlot(slot));
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Перекладывает предмет криттера в слот; занимавший слот предмет переходит туда, откуда пришёл новый.
+// Разрешения (анимации, вид предмета) проверяет вызывающий через OnCritterCheckMoveItem.
+void ChangeItemSlot(Critter cr, ident itemId, CritterItemSlot slot)
+{
+    Item? found = cr.GetItem(itemId);
+    if (found == null) {
+        throw("Item not found", cr, itemId);
+    }
+
+    Item item = found;
+    CritterItemSlot fromSlot = item.CritterSlot;
+    if (fromSlot == slot) {
+        return;
+    }
+
+    if (slot > CritterItemSlot::Armor) {
+        throw("Slot is not allowed", cr, item, int(slot));
+    }
+
+    // Владелец получает записи по порядку: сначала освобождается слот, потом его занимает новый предмет
+    Item? displaced = slot != CritterItemSlot::Inventory ? cr.GetItem(ItemProperty::CritterSlot, int(slot)) : null;
+    if (displaced != null) {
+        displaced.CritterSlot = fromSlot;
+    }
+
+    item.CritterSlot = slot;
+
+    // Одно обновление отдаёт окружающим оба предмета, поэтому действие ниже видит готовую экипировку
+    item.RefreshVisibility();
+    CritterActionCalls::ItemSlotMoved(cr, item, fromSlot);
+
+    if (displaced != null) {
+        Game.OnCritterItemMoved.Fire(cr, displaced, slot);
+    }
+
+    Game.OnCritterItemMoved.Fire(cr, item, fromSlot);
+}
+
+#endif
+
+}
